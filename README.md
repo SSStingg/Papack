@@ -15,7 +15,21 @@ Papack 是原生 macOS 应用（SwiftUI），解决内置盘不够用的问题�
 - **NAS 拦截**：在 SMB/NAS 上跑不了的本体（Electron、强化运行时、Intel、扩展类等）迁移前提前拦截并说明原因；数据仍可迁 NAS。
 - **在线升级**：启动检测 GitHub Release，有更新点一下下载 DMG 替换重启。
 
+## 界面
+
+![应用迁移](docs/screenshots/app-migration.png)
+
 ![数据迁移](docs/screenshots/data-migration.png)
+
+![确认迁移](docs/screenshots/migrate-confirm.png)
+
+![一键清理](docs/screenshots/cleanup.png)
+
+![清理清单](docs/screenshots/cleanup-list.png)
+
+![微信专清](docs/screenshots/wechat-clean.png)
+
+![QQ专清](docs/screenshots/qq-clean.png)
 
 需要 macOS 14+。完整扫描需要「完全磁盘访问」权限（授权一次）。
 

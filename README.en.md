@@ -15,7 +15,21 @@ Papack is a native macOS app (SwiftUI) for app data moving and cleanup:
 - **NAS guard** — app bundles that cannot run from SMB/NAS (Electron, hardened-runtime, Intel, extensions, …) are blocked before moving, with the reason shown. Data can still go to a NAS.
 - **In-app updates** — checks GitHub Releases on launch; one click downloads the DMG, replaces the app and restarts.
 
+## Screenshots
+
+![App moving](docs/screenshots/app-migration.png)
+
 ![Data moving](docs/screenshots/data-migration.png)
+
+![Confirm migration](docs/screenshots/migrate-confirm.png)
+
+![One-click cleanup](docs/screenshots/cleanup.png)
+
+![Cleanup list](docs/screenshots/cleanup-list.png)
+
+![WeChat cleanup](docs/screenshots/wechat-clean.png)
+
+![QQ cleanup](docs/screenshots/qq-clean.png)
 
 Requires macOS 14+. Full Disk Access is needed for complete scans (grant once).
 
