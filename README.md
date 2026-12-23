@@ -1,0 +1,28 @@
+# Papack
+
+**Move your Mac apps and their data to an external drive, and clean up the junk. Free and open source.**
+
+Papack is a native macOS app (SwiftUI) for app data moving and cleanup:
+
+- **App moving** — move an app to an external drive (USB SSD or NAS), a symlink stays in place so it keeps working as usual. Move it back any time; any failure rolls the whole group back.
+- **Data moving** — move app data as one group (containers, Application Support, caches, logs, WebKit, HTTP storage, saved window state; Preferences stay put). App and data must live on the same drive. Sandbox containers keep their local skeleton, only the contents are linked out.
+- **Orphan recognition** — leftover data whose app is gone is identified by container metadata, placeholder packages and a full-disk check (app folders, LaunchServices, Spotlight), shown with its real (localized) name and marked as orphan data.
+- **One-click cleanup** — caches, logs, temp files, installers, old versions, trash, build artifacts and more, listed by category with reasons. Confirmed orphans are ticked by default; anything that may hold logins, cookies or chat data is never ticked for you. Account, login and chat records are never listed. Cleanup deletes permanently after a second confirmation, then shows how much was freed.
+- **WeChat / QQ cleanup** — dedicated pages clean chat media and caches by age; chat databases, login and config are never touched. Items go to the Trash.
+- **Update handling & health check** — if an update reinstalls a moved app on the internal disk, Papack merges it back to the external drive (newer file wins, nothing permanently deleted). Broken links are repaired; running apps are never closed for you.
+- **NAS guard** — app bundles that cannot run from SMB/NAS (Electron, hardened-runtime, Intel, extensions, …) are blocked before moving, with the reason shown. Data can still go to a NAS.
+- **In-app updates** — checks GitHub Releases on launch; one click downloads the DMG, replaces the app and restarts.
+
+Requires macOS 14+. Full Disk Access is needed for complete scans (grant once).
+
+## Build
+
+```sh
+./build.sh   # build and install to /Applications/Papack.app
+```
+
+## License
+
+GPL-3.0. Copyright © SSStingg.
+
+[中文说明](README.zh-CN.md)
