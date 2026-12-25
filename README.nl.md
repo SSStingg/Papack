@@ -46,6 +46,12 @@ Haal de DMG op bij [Releases](https://github.com/SSStingg/Papack/releases/latest
 ./build.sh   # build and install to /Applications/Papack.app
 ```
 
+## Wijzigingen
+
+- **v1.0.2** — Beveiligingsverbeteringen na volledige code-audit: installers en onvoltooide downloads standaard niet aangevinkt, lege containers alleen handmatig, belangrijke thuismappen beschermd tegen verwijderen, groepscontainerinstellingen blijven intern, vermoede koppelingen opt-in, plus 19 andere fixes. Geverifieerd met echte app-migraties heen en terug.
+- **v1.0.1** — Interface in 14 talen.
+- **v1.0.0** — Eerste release.
+
 ## Licentie
 
 GPL-3.0. Copyright © SSStingg.

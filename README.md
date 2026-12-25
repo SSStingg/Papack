@@ -46,6 +46,12 @@ Get the DMG from [Releases](https://github.com/SSStingg/Papack/releases/latest) 
 ./build.sh   # build and install to /Applications/Papack.app
 ```
 
+## Changelog
+
+- **v1.0.2** — Safety hardening from a full code audit: installers and unfinished downloads are no longer ticked by default, empty containers need manual confirmation, core home folders are protected from deletion, group-container settings stay on the internal disk, guessed data pairings are opt-in, plus 19 more fixes. Verified with real app migration round-trips.
+- **v1.0.1** — 14-language UI.
+- **v1.0.0** — First release.
+
 ## License
 
 GPL-3.0. Copyright © SSStingg.

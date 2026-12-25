@@ -108,6 +108,12 @@ final class Model: ObservableObject {
     @Published var dataItems: [DataItem] = []
     @Published var selectedData: Set<String> = []
     @Published var records: [MigrationRecord] = []
+    /// Records files that exist but fail to decode. While a path is
+    /// listed here it is NEVER overwritten (the original is kept for
+    /// manual recovery) and record-based stub cleanup is suspended:
+    /// an unreadable records file must not read as "no records".
+    @Published var recordsCorruptedPaths: [String] = []
+    private var recordsCorruptSaveWarned: Set<String> = []
     @AppStorage("sortMode") var sortMode = "size"   // size / newest / name
     @AppStorage("showAllData") var showAllData = false  // legacy, kept for prefs compat
     @AppStorage("dataCategory") var dataCategory = "all"  // all / migrated / orphan / system / unknown
@@ -124,7 +130,7 @@ final class Model: ObservableObject {
     @Published var diskConnected: [String: Bool] = [:]
     // Online self-update (GitHub Release, like SWizardNeo). Repo is a
     // placeholder for now; a missing repo/release fails silently.
-    static let appVersion = "1.0.1"
+    static let appVersion = "1.0.2"
     static let githubRepo = "SSStingg/Papack"
     @Published var latestVersion: String? = nil
     @Published var updateAssetURL: String? = nil
@@ -211,7 +217,7 @@ final class Model: ObservableObject {
                     appSrc = ((try? fm.contentsOfDirectory(atPath: work)) ?? [])
                         .first { $0.hasSuffix(".app") }.map { work + "/" + $0 }
                 }
-                guard let appSrc, FS.bundleID(ofApp: appSrc) == "com.ssstingg.appmover" else {
+                guard let appSrc, FS.bundleID(ofApp: appSrc).lowercased() == "com.ssstingg.appmover" else {
                     await fail("安装包里没有 Papack.app 或 Bundle ID 不对"); return
                 }
                 // The package must actually be the advertised version.
@@ -228,7 +234,7 @@ final class Model: ObservableObject {
                 let destDir = (dest as NSString).deletingLastPathComponent
                 let staged = destDir + "/.Papack-staged-\(UUID().uuidString).app"
                 let (ok, msg) = FS.dittoCopy(from: appSrc, to: staged)
-                guard ok, FS.bundleID(ofApp: staged) == "com.ssstingg.appmover",
+                guard ok, FS.bundleID(ofApp: staged).lowercased() == "com.ssstingg.appmover",
                       FS.compareVersions(FS.appVersion(ofApp: staged).0, targetVersion) == 0
                 else {
                     _ = FS.removeItem(staged)
@@ -245,29 +251,55 @@ final class Model: ObservableObject {
                     return
                 }
                 _ = FS.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", staged])
-                // Old copy to Trash, remembering where it landed so any
-                // failure below rolls the old version back into place.
-                var trashURL: NSURL? = nil
-                let trashed = (try? fm.trashItem(at: URL(fileURLWithPath: dest),
-                                                 resultingItemURL: &trashURL)) != nil
-                func rollback() {
+                // Park the old copy beside dest under a known name
+                // (not Trash: trashItem's resulting URL can come back
+                // nil, and then rollback would not know where the old
+                // version went -- deleting the new copy to "roll
+                // back" could leave no app at all). Rollback here is
+                // exact, and the new version is only removed once
+                // the old one is provably back in place.
+                let parkedOld = destDir + "/.Papack-old-\(UUID().uuidString).app"
+                guard (try? fm.moveItem(atPath: dest, toPath: parkedOld)) != nil else {
                     _ = FS.removeItem(staged)
-                    if let old = trashURL as URL?, !FS.exists(dest) {
-                        _ = try? fm.moveItem(atPath: old.path, toPath: dest)
-                    }
-                }
-                guard trashed else {
-                    _ = FS.removeItem(staged)
-                    await fail("旧版移入废纸篓失败，未替换 \(dest)")
+                    await fail("旧版暂存失败，未替换 \(dest)")
                     return
+                }
+                // Returns true only when the old copy is provably
+                // back at dest. The new copy is deleted only after
+                // that, never before.
+                func rollback() -> Bool {
+                    if FS.exists(dest), !FS.exists(staged) {
+                        // Move the new copy back to the staged name.
+                        _ = try? fm.moveItem(atPath: dest, toPath: staged)
+                    }
+                    if FS.exists(dest), FS.exists(staged) {
+                        // Partial copy at dest; the intact new copy
+                        // is still at staged, so clearing dest to
+                        // make room for the old copy loses nothing.
+                        _ = FS.removeItem(dest)
+                    }
+                    guard !FS.exists(dest),
+                          (try? fm.moveItem(atPath: parkedOld, toPath: dest)) != nil
+                    else { return false }
+                    _ = FS.removeItem(staged)
+                    return true
                 }
                 guard (try? fm.moveItem(atPath: staged, toPath: dest)) != nil,
                       FS.compareVersions(FS.appVersion(ofApp: dest).0, targetVersion) == 0
                 else {
-                    if FS.exists(dest) { _ = FS.trashItem(dest) }
-                    rollback()
-                    await fail("替换 \(dest) 失败，已回滚旧版")
+                    let rolledBack = rollback()
+                    await fail(rolledBack
+                        ? "替换 \(dest) 失败，已回滚旧版"
+                        : "替换 \(dest) 失败且回滚未完成，旧版保留在 \(parkedOld)，新版未删除（在 \(dest) 或 \(staged)），请手动处理")
                     return
+                }
+                // Success: old copy to Trash (recoverable). If that
+                // fails, say where it is instead of deleting it.
+                if (try? fm.trashItem(at: URL(fileURLWithPath: parkedOld),
+                                      resultingItemURL: nil)) == nil {
+                    await MainActor.run {
+                        self.addLog("⚠ 旧版移入废纸篓失败，保留在 \(parkedOld)，可手动删除。")
+                    }
                 }
                 FS.refreshAppRegistration([dest])
                 await MainActor.run {
@@ -572,6 +604,48 @@ final class Model: ObservableObject {
         }
     }
 
+    // MARK: Dock preferences via CFPreferences
+    // Directly rewriting com.apple.dock.plist bypasses cfprefsd:
+    // the cached value can overwrite the edit (or the edit can
+    // clobber newer Dock state). All Dock tile reads/writes go
+    // through CFPreferences + synchronize instead. The backup file
+    // keeps the previous persistent-apps for manual recovery.
+    nonisolated func dockPersistentApps() -> [[String: Any]]? {
+        CFPreferencesCopyAppValue("persistent-apps" as CFString,
+                                  "com.apple.dock" as CFString)
+            as? [[String: Any]]
+    }
+    /// Back up `oldTiles`, then set persistent-apps to `newTiles`
+    /// via CFPreferences, synchronize, and restart Dock. Any
+    /// failure leaves Dock preferences untouched (backup failure
+    /// aborts before the set).
+    nonisolated func writeDockPersistentApps(_ newTiles: [[String: Any]],
+                                             replacing oldTiles: [[String: Any]]) -> Bool {
+        let fm = FileManager.default
+        let backup = NSHomeDirectory()
+            + "/Library/Preferences/com.apple.dock.plist.papack-bak"
+        let backupTmp = backup + ".tmp-" + String(UUID().uuidString.prefix(8))
+        guard let backupData = try? PropertyListSerialization.data(
+                fromPropertyList: ["persistent-apps": oldTiles],
+                format: .binary, options: 0),
+              (try? backupData.write(to: URL(fileURLWithPath: backupTmp),
+                                     options: .atomic)) != nil,
+              (try? fm.replaceItemAt(URL(fileURLWithPath: backup),
+                                     withItemAt: URL(fileURLWithPath: backupTmp))) != nil
+        else {
+            try? fm.removeItem(atPath: backupTmp)
+            return false
+        }
+        CFPreferencesSetAppValue("persistent-apps" as CFString,
+                                 newTiles as NSArray,
+                                 "com.apple.dock" as CFString)
+        guard CFPreferencesAppSynchronize("com.apple.dock" as CFString) else {
+            return false
+        }
+        _ = FS.run("/usr/bin/killall", ["Dock"])
+        return true
+    }
+
     /// 一键修复 / 接回盘自动修复。万无一失的顺序：
     /// 1) 掉盘的配置只提示、绝不乱修（盘没接上时任何“修复”都是瞎猜）；
     /// 2) 已连接的盘跑完整健康检查：断链凭记号/记录确证才重链、
@@ -592,7 +666,9 @@ final class Model: ObservableObject {
     /// 补建（与 Finder「制作替身」同格式）。同名被占用绝不覆盖。
     /// Dock：绝不擅自添加图标；已有图标指向失效旧路径的，改指原位
     /// 链接（先备份 Dock 偏好），指向正常的只确认不动。
-    nonisolated func ensureLaunchpadEntries(records: [MigrationRecord]) -> [RepairResultItem] {
+
+    nonisolated func ensureLaunchpadEntries(records: [MigrationRecord],
+                                            recordsCorrupted: Bool = false) -> [RepairResultItem] {
         let fm = FileManager.default
         let home = NSHomeDirectory()
         var items: [RepairResultItem] = []
@@ -645,9 +721,17 @@ final class Model: ObservableObject {
         }
         // Sweep stale launchers whose migrated record is gone (app
         // restored/deleted). Disk not mounted: keep, never guess.
+        // Records file unreadable: the record list may be incomplete,
+        // so a "missing" record proves nothing -- delete no stub.
         let homeApps = "\(home)/Applications"
+        if recordsCorrupted {
+            items.append(RepairResultItem(
+                appName: "", iconPath: "",
+                text: "迁移记录文件损坏/读不出，已保留原文件不覆盖；启动台启动器清理已暂停（记录不全时不删启动器），先处理损坏的记录文件",
+                status: 1))
+        }
         for e in (try? fm.contentsOfDirectory(atPath: homeApps)) ?? []
-        where e.hasSuffix(".app") {
+        where e.hasSuffix(".app") && !recordsCorrupted {
             let stub = "\(homeApps)/\(e)"
             guard let target = FS.launcherTarget(ofApp: stub) else { continue }
             let alive = records.contains {
@@ -751,11 +835,8 @@ final class Model: ObservableObject {
             }
         }
         // Dock: fix existing tiles only, never add new ones.
-        let dockPlist = "\(home)/Library/Preferences/com.apple.dock.plist"
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: dockPlist)),
-           var root = (try? PropertyListSerialization.propertyList(
-               from: data, format: nil)) as? [String: Any],
-           var tiles = root["persistent-apps"] as? [[String: Any]] {
+        if var tiles = dockPersistentApps() {
+            let originalTiles = tiles
             var dockOK: [MigrationRecord] = []
             var dockFixed: [MigrationRecord] = []
             var changed = false
@@ -913,34 +994,15 @@ final class Model: ObservableObject {
                 }
             }
             if changed {
-                let backup = dockPlist + ".papack-bak"
-                let backupTmp = backup + ".tmp-" + String(UUID().uuidString.prefix(8))
-                // Copy to temp first, replace old backup only on
-                // success: a failed copy must not destroy the
-                // previous recoverable backup.
-                // replaceItemAt swaps atomically: no window where
-                // the old backup is gone and the new one not yet in.
-                let backupOK = (try? fm.copyItem(atPath: dockPlist, toPath: backupTmp)) != nil
-                    && (try? fm.replaceItemAt(URL(fileURLWithPath: backup),
-                                              withItemAt: URL(fileURLWithPath: backupTmp))) != nil
-                if !backupOK { try? fm.removeItem(atPath: backupTmp) }
-                // Backup failure = abort: never overwrite Dock prefs
-                // (and killall Dock) without a recoverable copy.
-                if !backupOK {
-                    items.append(RepairResultItem(appName: "", iconPath: "", text: "Dock 偏好备份失败，未改动 Dock", status: 1))
-                } else {
-                root["persistent-apps"] = tiles
-                if let out = try? PropertyListSerialization.data(
-                    fromPropertyList: root, format: .binary, options: 0),
-                   (try? out.write(to: URL(fileURLWithPath: dockPlist),
-                                   options: .atomic)) != nil {
-                    _ = FS.run("/usr/bin/killall", ["Dock"])
+                // Backup failure = abort inside the helper: never
+                // change Dock prefs (and killall Dock) without a
+                // recoverable copy of the previous tiles.
+                if writeDockPersistentApps(tiles, replacing: originalTiles) {
                     for r in dockFixed {
                         items.append(item(r, "Dock 图标指向已修复（未新增图标，Dock 偏好已备份）", 0))
                     }
                 } else {
-                    items.append(RepairResultItem(appName: "", iconPath: "", text: "Dock 图标指向修复失败，未改动 Dock", status: 1))
-                }
+                    items.append(RepairResultItem(appName: "", iconPath: "", text: "Dock 偏好备份/写入失败，未改动 Dock", status: 1))
                 }
             }
             _ = dockOK   // healthy Dock tiles are not reported every time
@@ -988,14 +1050,7 @@ final class Model: ObservableObject {
                              bundleID: bundleID)
             return []
         }
-        let fm = FileManager.default
-        let home = NSHomeDirectory()
-        let dockPlist = "\(home)/Library/Preferences/com.apple.dock.plist"
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: dockPlist)),
-              var root = (try? PropertyListSerialization.propertyList(
-                  from: data, format: nil)) as? [String: Any],
-              let tiles = root["persistent-apps"] as? [[String: Any]]
-        else { return [] }
+        guard let tiles = dockPersistentApps() else { return [] }
         let bases = Set(paths.map { ($0 as NSString).lastPathComponent })
         var kept: [[String: Any]] = []
         var removed: [String] = []
@@ -1023,18 +1078,9 @@ final class Model: ObservableObject {
             }
         }
         guard !removed.isEmpty else { return [] }
-        let backup = dockPlist + ".papack-bak"
-        try? fm.removeItem(atPath: backup)
-        // Backup failure = abort, Dock untouched.
-        guard (try? fm.copyItem(atPath: dockPlist, toPath: backup)) != nil
+        // Backup failure = abort inside the helper, Dock untouched.
+        guard writeDockPersistentApps(kept, replacing: tiles)
         else { return [] }
-        root["persistent-apps"] = kept
-        guard let out = try? PropertyListSerialization.data(
-                fromPropertyList: root, format: .binary, options: 0),
-              (try? out.write(to: URL(fileURLWithPath: dockPlist),
-                              options: .atomic)) != nil
-        else { return [] }
-        _ = FS.run("/usr/bin/killall", ["Dock"])
         return removed
     }
 
@@ -1076,14 +1122,8 @@ final class Model: ObservableObject {
     @discardableResult
     nonisolated func fixDockTiles(oldPaths: [String], newPath: String,
                                   bundleID: String = "") -> Bool {
-        let fm = FileManager.default
-        let home = NSHomeDirectory()
-        let dockPlist = "\(home)/Library/Preferences/com.apple.dock.plist"
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: dockPlist)),
-              var root = (try? PropertyListSerialization.propertyList(
-                  from: data, format: nil)) as? [String: Any],
-              var tiles = root["persistent-apps"] as? [[String: Any]]
-        else { return false }
+        guard var tiles = dockPersistentApps() else { return false }
+        let originalTiles = tiles
         let base = (newPath as NSString).lastPathComponent
         var changed = false
         for i in tiles.indices {
@@ -1120,27 +1160,19 @@ final class Model: ObservableObject {
             changed = true
         }
         guard changed else { return false }
-        let backup = dockPlist + ".papack-bak"
-        try? fm.removeItem(atPath: backup)
-        // Backup failure = abort, Dock untouched.
-        guard (try? fm.copyItem(atPath: dockPlist, toPath: backup)) != nil
-        else { return false }
-        root["persistent-apps"] = tiles
-        guard let out = try? PropertyListSerialization.data(
-                fromPropertyList: root, format: .binary, options: 0),
-              (try? out.write(to: URL(fileURLWithPath: dockPlist),
-                              options: .atomic)) != nil
-        else { return false }
-        _ = FS.run("/usr/bin/killall", ["Dock"])
-        return true
+        // Backup failure = abort inside the helper, Dock untouched.
+        return writeDockPersistentApps(tiles, replacing: originalTiles)
     }
 
     /// 迁移/迁回完成后自动修复启动台和 Dock 图标，不用手动点
     /// 一键修复：补启动台入口、清失效启动器、修 Dock 失效指向、
     /// 刷新系统登记。只报真修了的。
     nonisolated func autoFixIconsAfterMove() async {
-        let records = await MainActor.run { self.records }
-        let items = ensureLaunchpadEntries(records: records)
+        let (records, corrupted) = await MainActor.run {
+            (self.records, !self.recordsCorruptedPaths.isEmpty)
+        }
+        let items = ensureLaunchpadEntries(records: records,
+                                           recordsCorrupted: corrupted)
         var regPaths: [String] = []
         for r in records where r.kind == "应用" && FS.exists(r.targetPath) {
             regPaths += [r.sourcePath, r.targetPath]
@@ -1330,6 +1362,7 @@ final class Model: ObservableObject {
         loadRecords()
         let profiles = diskProfiles
         var recordsSnapshot = records
+        let recordsCorruptedSnapshot = !recordsCorruptedPaths.isEmpty
         let allowFix = auto ? autoFixUpdates : true
         repairing = true
         addLog("🔧 \(auto ? "自动修复" : "一键修复")开始：\(reason)\(allowFix ? "" : "（自动处理已关闭：只刷新登记并报告，不动链接）")")
@@ -1479,7 +1512,9 @@ final class Model: ObservableObject {
             // Spotlight registrations) runs even with no external
             // disk connected; unmounted-volume apps are protected
             // inside by volume checks.
-            items += self.ensureLaunchpadEntries(records: recordsSnapshot)
+            items += self.ensureLaunchpadEntries(
+                records: recordsSnapshot,
+                recordsCorrupted: recordsCorruptedSnapshot)
             // Dedupe identical lines; nothing fixed and nothing wrong
             // is one short answer, not a repeated success report.
             var seenItems = Set<String>()
@@ -1572,40 +1607,64 @@ final class Model: ObservableObject {
         }
         return kept
     }
+    private var lastLogPruneDay = ""
+    private var persistedLogLoaded = false
     func loadPersistedLog() {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        lastLogPruneDay = f.string(from: Date())
+        persistedLogLoaded = true
         guard let text = try? String(contentsOf: logFileURL, encoding: .utf8) else { return }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         let kept = prunedLogLines(lines)
-        log = Array(kept.suffix(5000))
+        // Retention decides what survives, not a line-count cap:
+        // capping memory at 5000 then rewriting the file from
+        // memory silently dropped in-retention history.
+        log = kept
         if kept.count != lines.count {
             try? kept.joined(separator: "\n").appending(kept.isEmpty ? "" : "\n")
                 .write(to: logFileURL, atomically: true, encoding: .utf8)
         }
     }
     func pruneLogNow() {
+        // Never rewrite the file from a session-only memory log:
+        // load the persisted history first or in-retention lines
+        // that only exist in the file would be dropped.
+        if !persistedLogLoaded { loadPersistedLog() }
         let kept = prunedLogLines(log)
         log = kept
         try? kept.joined(separator: "\n").appending(kept.isEmpty ? "" : "\n")
             .write(to: logFileURL, atomically: true, encoding: .utf8)
     }
     func clearAllLogs() {
+        persistedLogLoaded = true
         log = []
         try? FileManager.default.removeItem(at: logFileURL)
     }
     func addLog(_ s: String) {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        let line = "[\(f.string(from: Date()))] \(s)"
+        let now = Date()
+        let line = "[\(f.string(from: now))] \(s)"
         log.append(line)
         log = prunedLogLines(log)
-        if log.count > 5000 { log.removeFirst(log.count - 5000) }
         // Persist to a file too: GUI failures must be diagnosable
         // after the fact (in-memory log dies with the process).
         let file = logFileURL
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-           let size = attrs[.size] as? Int, size > 5_000_000 {
+        let dayF = DateFormatter(); dayF.dateFormat = "yyyy-MM-dd"
+        let today = dayF.string(from: now)
+        let oversize = ((try? FileManager.default
+            .attributesOfItem(atPath: file.path))?[.size] as? Int ?? 0) > 5_000_000
+        // Rewrite the file from the retention-pruned memory log
+        // when it outgrows the size cap or the day rolls over
+        // (expired lines must not linger in the file just because
+        // it is still small). pruneLogNow writes the current line
+        // too, so do not append it again afterwards.
+        if persistedLogLoaded,
+           oversize || (!lastLogPruneDay.isEmpty && today != lastLogPruneDay) {
+            lastLogPruneDay = today
             pruneLogNow()
-            // Prune then still write this line (was: return dropped it).
+            return
         }
+        if lastLogPruneDay.isEmpty { lastLogPruneDay = today }
         if let fh = try? FileHandle(forWritingTo: file) {
             fh.seekToEndOfFile()
             fh.write(Data((line + "\n").utf8))
@@ -1777,9 +1836,14 @@ final class Model: ObservableObject {
         }
         let targets = wechatBuckets.filter { wechatTicks.contains($0.id) }
         guard !targets.isEmpty else { return }
+        if WeChatScanner.isRunning {
+            addLog("⛔ 微信正在运行，已拦截微信专清，一个文件都没动。先退出微信，再重新扫描后清理。")
+            updateNotice = "已拦截：微信正在运行\n先退出微信，再重新扫描后清理"
+            return
+        }
         busy = true
         let fileCount = targets.reduce(0) { $0 + $1.paths.count }
-        addLog("开始微信专清：\(targets.count) 组 \(fileCount) 个文件 \(FS.fmtSize(targets.reduce(0) { $0 + $1.size }))，移入废纸篓（可在废纸篓恢复，清空废纸篓才真释放）。聊天数据库、登录、配置不动。\(WeChatScanner.isRunning ? "微信正在运行，占用中的文件可能失败并留在原地。" : "")")
+        addLog("开始微信专清：\(targets.count) 组 \(fileCount) 个文件 \(FS.fmtSize(targets.reduce(0) { $0 + $1.size }))，移入废纸篓（可在废纸篓恢复，清空废纸篓才真释放）。聊天数据库、登录、配置不动。")
         Task.detached(priority: .utility) {
             var okFiles = 0; var okSize: Int64 = 0; var fails: [String] = []
             for bucket in targets {
@@ -1834,9 +1898,14 @@ final class Model: ObservableObject {
         }
         let targets = qqBuckets.filter { qqTicks.contains($0.id) }
         guard !targets.isEmpty else { return }
+        if QQScanner.isRunning {
+            addLog("⛔ QQ正在运行，已拦截QQ专清，一个文件都没动。先退出QQ，再重新扫描后清理。")
+            updateNotice = "已拦截：QQ正在运行\n先退出QQ，再重新扫描后清理"
+            return
+        }
         busy = true
         let fileCount = targets.reduce(0) { $0 + $1.paths.count }
-        addLog("开始QQ专清：\(targets.count) 组 \(fileCount) 个文件 \(FS.fmtSize(targets.reduce(0) { $0 + $1.size }))，移入废纸篓（可在废纸篓恢复，清空废纸篓才真释放）。聊天数据库、登录、配置不动。\(QQScanner.isRunning ? "QQ正在运行，占用中的文件可能失败并留在原地。" : "")")
+        addLog("开始QQ专清：\(targets.count) 组 \(fileCount) 个文件 \(FS.fmtSize(targets.reduce(0) { $0 + $1.size }))，移入废纸篓（可在废纸篓恢复，清空废纸篓才真释放）。聊天数据库、登录、配置不动。")
         Task.detached(priority: .utility) {
             var okFiles = 0; var okSize: Int64 = 0; var fails: [String] = []
             for bucket in targets {
@@ -1870,7 +1939,11 @@ final class Model: ObservableObject {
         if let data = try? JSONEncoder().encode(updateHistory) {
             try? data.write(to: updateHistoryURL, options: .atomic)
         }
-        addLog("已清除全部迁移记录（只删记录，应用和数据文件未动；记号文件还在，可扫描重建）。")
+        if recordsCorruptedPaths.isEmpty {
+            addLog("已清除全部迁移记录（只删记录，应用和数据文件未动；记号文件还在，可扫描重建）。")
+        } else {
+            addLog("⚠ 已清除内存中的迁移记录，但损坏的记录文件已保留原样未覆盖（\(recordsCorruptedPaths.joined(separator: "、"))），处理掉它之前记录保存会跳过该文件；应用和数据文件未动。")
+        }
     }
 
     // MARK: Records (persisted JSON)
@@ -1917,13 +1990,21 @@ final class Model: ObservableObject {
         if (dst as NSString).lastPathComponent.hasPrefix(".") { return false }
         guard src == r.sourcePath || src + "/" == r.sourcePath,
               dst == r.targetPath || dst + "/" == r.targetPath else { return false }
+        // Source paths are checked LEXICALLY: a migrated source IS a
+        // symlink into the external folder, so resolving it (what
+        // FS.isPath does) would judge every real migrated record
+        // invalid and drop it. Targets keep the resolved check, so
+        // a target link escaping the external folder is rejected.
+        func isPathLexical(_ path: String, inside folder: String) -> Bool {
+            FS.standardized(path).hasPrefix(FS.standardized(folder) + "/")
+        }
         func validDataSource(_ p: String) -> Bool {
             let dirs = ["Containers", "Group Containers",
                         "Application Support", "Caches", "Logs", "WebKit",
                         "HTTPStorages", "Saved Application State"]
             for d in dirs {
                 let base = home + "/Library/" + d
-                if FS.isPath(p, inside: base),
+                if isPathLexical(p, inside: base),
                    !p.dropFirst(base.count + 1).contains("/") {
                     return true
                 }
@@ -1934,8 +2015,8 @@ final class Model: ObservableObject {
             dataFolders.contains { FS.isPath(p, inside: $0) }
         }
         if r.kind == "应用" {
-            let appSrc = (FS.isPath(src, inside: "/Applications")
-                          || FS.isPath(src, inside: home + "/Applications"))
+            let appSrc = (isPathLexical(src, inside: "/Applications")
+                          || isPathLexical(src, inside: home + "/Applications"))
                 && src.hasSuffix(".app")
                 && src.split(separator: "/").count <= 5
             guard appSrc,
@@ -1955,11 +2036,17 @@ final class Model: ObservableObject {
         // Merge local + external copies. Either copy alone is enough;
         // if both are gone, rebuildRecords() rescans symlinks/AppData.
         var merged: [String: MigrationRecord] = [:]
+        var corrupted: [String] = []
         ensureDiskProfiles()
         for url in [recordsURL] + externalRecordsURLs {
+            // Missing file is normal (first run / disk away). A file
+            // that EXISTS but cannot be read/decoded is corruption:
+            // flag it, keep the original untouched, and never let
+            // the partial list masquerade as the full record set.
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
             guard let data = try? Data(contentsOf: url),
                   let list = try? JSONDecoder().decode([MigrationRecord].self, from: data)
-            else { continue }
+            else { corrupted.append(url.path); continue }
             for r in list where isValidRecord(r) {
                 if let old = merged[r.id] {
                     // Prefer confirmed confidence, then newer date.
@@ -1973,6 +2060,15 @@ final class Model: ObservableObject {
             }
         }
         records = merged.values.sorted { $0.date > $1.date }
+        let corruptedNow = Array(Set(corrupted)).sorted()
+        if corruptedNow != recordsCorruptedPaths {
+            recordsCorruptedPaths = corruptedNow
+            if !corruptedNow.isEmpty {
+                let msg = "迁移记录文件损坏/读不出：\(corruptedNow.joined(separator: "、"))。原文件已保留、不覆盖不删除，记录可能不全；启动台启动器清理已暂停。请先备份/修复该文件，或移走它后再用「重建记录」从链接和记号重建。"
+                addLog("✗ " + msg)
+                updateNotice = "失败：" + msg
+            }
+        }
         loadMoveHistory()
     }
     @discardableResult
@@ -1984,14 +2080,28 @@ final class Model: ObservableObject {
             return false
         }
         var ok = true
-        do { try data.write(to: recordsURL, options: .atomic) }
-        catch {
+        if recordsCorruptedPaths.contains(recordsURL.path) {
             ok = false
-            addLog("✗ 本机迁移记录保存失败（\(recordsURL.path)）：\(error.localizedDescription)。外置副本仍会尝试写入。")
+            if recordsCorruptSaveWarned.insert(recordsURL.path).inserted {
+                addLog("✗ 本机迁移记录文件已损坏，保存已跳过、原文件保留不覆盖（\(recordsURL.path)）。外置副本仍会尝试写入。")
+            }
+        } else {
+            do { try data.write(to: recordsURL, options: .atomic) }
+            catch {
+                ok = false
+                addLog("✗ 本机迁移记录保存失败（\(recordsURL.path)）：\(error.localizedDescription)。外置副本仍会尝试写入。")
+            }
         }
         // Second copy inside the external data folder, so losing the local
         // Papack data (or reinstalling macOS) does not lose the records.
         for ext in externalRecordsURLs {
+            if recordsCorruptedPaths.contains(ext.path) {
+                ok = false
+                if recordsCorruptSaveWarned.insert(ext.path).inserted {
+                    addLog("✗ 外置迁移记录副本已损坏，保存已跳过、原文件保留不覆盖（\(ext.path)）。")
+                }
+                continue
+            }
             do { try data.write(to: ext, options: .atomic) }
             catch {
                 ok = false
@@ -2691,6 +2801,7 @@ final class Model: ObservableObject {
         loadRecords()
         loadUpdateHistory()
         var recordsSnapshot = records
+        let recordsCorruptedSnapshot = !recordsCorruptedPaths.isEmpty
         let profiles = diskProfiles
         // Armed = launch only (consumed here). Disk reconnect and
         // manual repair run their own health+duplicate pass; ordinary
@@ -2720,7 +2831,8 @@ final class Model: ObservableObject {
                 // Launchpad/Spotlight registrations are removed
                 // without waiting for a manual repair click.
                 let iconItems = self.ensureLaunchpadEntries(
-                    records: recordsSnapshot)
+                    records: recordsSnapshot,
+                    recordsCorrupted: recordsCorruptedSnapshot)
                 for item in iconItems {
                     let prefix = item.status == 0 ? "✓" : "⚠"
                     await MainActor.run {
@@ -4288,7 +4400,7 @@ final class Model: ObservableObject {
                 await MainActor.run { self.addLog("✗ \(failed) 迁移失败，整组回滚中…") }
                 var rollbackOK = true
                 for d in done.reversed() {
-                    let dest = "\(destFolders[d.path] ?? extData)/\(d.appName == "未知" ? d.name : d.appName)/\(d.kind)-\((d.path as NSString).lastPathComponent)"
+                    let dest = "\(destFolders[d.path] ?? extData)/\(FS.safeComponent(d.appName == "未知" ? d.name : d.appName))/\(d.kind)-\((d.path as NSString).lastPathComponent)"
                     if !(await self.restoreDataFolder(path: d.path, target: dest,
                                                       name: d.name, bundleID: d.bundleID,
                                                       appName: d.appName)) {
@@ -6731,10 +6843,14 @@ final class Model: ObservableObject {
         let extApps = extAppFolder, extData = extDataFolder
         let keepMarker = includeData && leaveMarker
         addLog("开始迁移 \(targets.count) 个应用 → 外置盘「\(activeProfile?.name ?? "")」\(extApps)" + (includeData ? "，数据/缓存/日志/网页缓存/网站存储/窗口状态 → \(extData)（一个程序一个文件夹）" : "（只迁移应用，不迁移数据/缓存/日志/网页缓存/网站存储/窗口状态）") + (keepMarker ? "，留迁移记号" : "，只记程序记录、不留记号"))
+        // Guessed pairings migrate ONLY when individually ticked in
+        // the confirmation sheet (default unticked); confirmed data
+        // always goes with the app when includeData is on.
         let plans: [(app: AppItem, data: [DataItem])] = targets.map { app in
             guard includeData else { return (app, []) }
             let pair = pairedData(for: app)
-            return (app, pair.confirmed + pair.guessed)
+            return (app, pair.confirmed
+                + pair.guessed.filter { guessedDataPaths.contains($0.path) })
         }
         // 合盘 rule: data already migrated to a DIFFERENT disk
         // follows the app to the app's disk in the same operation
@@ -6743,7 +6859,8 @@ final class Model: ObservableObject {
         // where it is, and that is said plainly.
         for app in targets {
             let elsewhere = records.filter {
-                $0.kind == "数据" && $0.bundleID == app.bundleID
+                $0.kind == "数据" && !$0.bundleID.isEmpty
+                    && $0.bundleID.lowercased() == app.bundleID.lowercased()
                     && !$0.targetPath.hasPrefix(extDataFolder + "/")
             }
             if !elsewhere.isEmpty {
@@ -6783,11 +6900,11 @@ final class Model: ObservableObject {
                     let planned = plan.data.filter {
                         !$0.migrated
                             || !$0.linkTarget.hasPrefix(
-                                extData + "/" + plan.app.name + "/")
+                                extData + "/" + FS.safeComponent(plan.app.name) + "/")
                     }.map { d -> DataItem in
                         var m = d
                         m.migrated = true
-                        m.linkTarget = "\(extData)/\(plan.app.name)/\(d.kind)-\((d.path as NSString).lastPathComponent)"
+                        m.linkTarget = "\(extData)/\(FS.safeComponent(plan.app.name))/\(d.kind)-\((d.path as NSString).lastPathComponent)"
                         return m
                     }
                     if !(await self.restoreOne(migApp, extDataFolders: [extData],
@@ -6825,7 +6942,7 @@ final class Model: ObservableObject {
     private nonisolated func migrateOne(_ app: AppItem, extApps: String, extData: String, running: Set<String>, data: [DataItem] = [], leaveMarker: Bool = true, includeData: Bool = true) async -> Bool {
         func log(_ s: String) async { await MainActor.run { self.addLog(s) } }
         await log("— \(app.name) (\(app.bundleID.isEmpty ? "无 Bundle ID" : app.bundleID))")
-        if app.name == "Papack" || app.bundleID == "com.ssstingg.appmover" {
+        if app.name == "Papack" || app.bundleID.lowercased() == "com.ssstingg.appmover" {
             await log("  ✗ Papack 不能迁移自己（搬走正在运行的自己会中断迁移），已拦截。")
             return false
         }
@@ -6866,10 +6983,10 @@ final class Model: ObservableObject {
         // 已迁到另一块盘的数据：随应用合盘跟走，绝不留分盘。
         let dataElsewhere = includeData ? data.filter {
             $0.migrated
-                && !$0.linkTarget.hasPrefix(extData + "/" + app.name + "/")
+                && !$0.linkTarget.hasPrefix(extData + "/" + FS.safeComponent(app.name) + "/")
         } : []
         for d in dataElsewhere {
-            let dDest = "\(extData)/\(app.name)/\(d.kind)-\((d.path as NSString).lastPathComponent)"
+            let dDest = "\(extData)/\(FS.safeComponent(app.name))/\(d.kind)-\((d.path as NSString).lastPathComponent)"
             if FS.exists(dDest) || FS.isSymlink(dDest) {
                 await log("  ✗ 合盘目标已有数据 \(dDest)，整项未动。")
                 return false
@@ -6892,7 +7009,7 @@ final class Model: ObservableObject {
             }
         }
         for d in dataToMove {
-            let dDest = "\(extData)/\(app.name)/\(d.kind)-\((d.path as NSString).lastPathComponent)"
+            let dDest = "\(extData)/\(FS.safeComponent(app.name))/\(d.kind)-\((d.path as NSString).lastPathComponent)"
             if FS.exists(dDest) {
                 await log("  ✗ 外置已有数据 \(dDest)，整项未动。")
                 return false
@@ -6931,7 +7048,7 @@ final class Model: ObservableObject {
                 }
             }
             for d in doneData.reversed() {
-                let dDest = "\(extData)/\(app.name)/\(d.kind)-\((d.path as NSString).lastPathComponent)"
+                let dDest = "\(extData)/\(FS.safeComponent(app.name))/\(d.kind)-\((d.path as NSString).lastPathComponent)"
                 if !(await restoreDataFolder(path: d.path, target: dDest,
                                              name: d.name, bundleID: d.bundleID,
                                              appName: app.name)) { ok = false }
@@ -6957,7 +7074,7 @@ final class Model: ObservableObject {
         // Verify: bundle id matches and size is sane.
         let destBID = FS.bundleID(ofApp: dest)
         let destSize = FS.allocatedSize(dest)
-        guard destBID == app.bundleID, destSize > 0,
+        guard destBID.lowercased() == app.bundleID.lowercased(), destSize > 0,
               FS.realFileCount(dest) == appCount,
               destSize >= appNeed * 9 / 10,
               FS.sampledContentMatches(app.path, dest) else {
@@ -6984,9 +7101,9 @@ final class Model: ObservableObject {
         // its data is never moved, whatever stale record/marker exists.
         let dataPairs: [String] = includeData ? data.map { d in
             let target = (d.migrated
-                && d.linkTarget.hasPrefix(extData + "/" + app.name + "/"))
+                && d.linkTarget.hasPrefix(extData + "/" + FS.safeComponent(app.name) + "/"))
                 ? d.linkTarget
-                : "\(extData)/\(app.name)/\(d.kind)-\((d.path as NSString).lastPathComponent)"
+                : "\(extData)/\(FS.safeComponent(app.name))/\(d.kind)-\((d.path as NSString).lastPathComponent)"
             return "\(d.path)\t\(target)"
         } : []
         await MainActor.run {
@@ -7066,7 +7183,7 @@ final class Model: ObservableObject {
         for d in pair.confirmed + pair.guessed where d.migrated {
             if seen.insert(d.path).inserted { out.append(d) }
         }
-        let prefixes = allDataFolders.map { "\($0)/\(app.name)/" }
+        let prefixes = allDataFolders.map { "\($0)/\(FS.safeComponent(app.name))/" }
         for d in dataItems where d.migrated
             && prefixes.contains(where: { d.linkTarget.hasPrefix($0) }) {
             if seen.insert(d.path).inserted { out.append(d) }
@@ -7206,7 +7323,7 @@ final class Model: ObservableObject {
                                   "\(home)/Library/WebKit",
                                   "\(home)/Library/HTTPStorages",
                                   "\(home)/Library/Saved Application State"]
-                let prefixes = extDataFolders.map { "\($0)/\(app.name)/" }
+                let prefixes = extDataFolders.map { "\($0)/\(FS.safeComponent(app.name))/" }
                 for dir in searchDirs {
                     // Nonexistent Library kind dir: nothing there, skip.
                     // Enumeration failure on an existing dir (no FDA on
@@ -7265,7 +7382,7 @@ final class Model: ObservableObject {
         let srcCount = FS.realFileCount(app.linkTarget)
         let srcSize = FS.allocatedSize(app.linkTarget)
         let (ok, msg) = FS.dittoCopy(from: app.linkTarget, to: tmp)
-        guard ok, FS.bundleID(ofApp: tmp) == app.bundleID,
+        guard ok, FS.bundleID(ofApp: tmp).lowercased() == app.bundleID.lowercased(),
               FS.appVersion(ofApp: tmp) == FS.appVersion(ofApp: app.linkTarget),
               FS.realFileCount(tmp) == srcCount,
               srcSize == 0 || FS.allocatedSize(tmp) >= srcSize * 9 / 10,
@@ -7336,7 +7453,7 @@ final class Model: ObservableObject {
                 // external bundle is verified intact; otherwise
                 // the verified local copy stays and we report the
                 // leftover shell honestly.
-                let externalIntact = FS.bundleID(ofApp: app.linkTarget) == app.bundleID
+                let externalIntact = FS.bundleID(ofApp: app.linkTarget).lowercased() == app.bundleID.lowercased()
                     && FS.executableExists(app.linkTarget)
                 if externalIntact {
                     _ = rollbackRestoredApp(path: app.path, target: app.linkTarget)
@@ -7405,7 +7522,7 @@ final class Model: ObservableObject {
             }
             var dockTarget = app.linkTarget
             if FS.exists(app.linkTarget),
-               FS.bundleID(ofApp: app.linkTarget) == app.bundleID,
+               FS.bundleID(ofApp: app.linkTarget).lowercased() == app.bundleID.lowercased(),
                FS.executableExists(app.linkTarget) {
                 if !rollbackRestoredApp(path: app.path, target: app.linkTarget) {
                     rollbackOK = false

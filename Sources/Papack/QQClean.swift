@@ -15,7 +15,11 @@ import CryptoKit
 // stay untouched. Media + emoticon/dynamic/search/update
 // resources are never pre-ticked; only plain caches are.
 // Removal moves files to the Trash (recoverable), re-validated
-// per file against the QQ roots and banned segments.
+// per file against the QQ roots and banned segments. While QQ is
+// running nothing is pre-ticked and trash() hard-refuses. File
+// types are whitelist-gated for pre-ticking: an unknown extension
+// in a cache bucket is downgraded to manual tick, never deleted
+// by default just because it is not on the banned list.
 
 enum QQScanner {
     static let categoryOrder = ["聊天图片", "聊天视频", "聊天文件", "语音消息",
@@ -83,6 +87,40 @@ enum QQScanner {
     static func isBanned(_ path: String) -> Bool {
         SocialClean.isBanned(path, segments: bannedSegments, exts: bannedExts)
     }
+    /// Whitelist of file types that may be PRE-TICKED per category.
+    /// The banned-segment/ext lists are a blacklist: a new QQ file
+    /// type (new persistence format etc.) would slip through and be
+    /// default-deleted. So pre-ticking additionally requires the
+    /// extension to be known for that category; anything else is
+    /// downgraded to a manual-tick 未知类型 bucket (still listed,
+    /// user confirms), never pre-ticked. Manual categories (chat
+    /// media/files, emoji, dynamic/search/update resources) are
+    /// already manual for every type, so they return true here.
+    /// Extensionless files are the normal Chromium cache/avatar
+    /// shape and stay known only in those cache categories.
+    static func isKnownPreTickType(category: String, path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        let images: Set<String> = ["jpg", "jpeg", "png", "gif", "webp",
+                                   "bmp", "heic", "tiff", "svg", "ico",
+                                   "dat", ""]
+        switch category {
+        case "头像缓存", "缩略图":
+            return images.contains(ext)
+        case "日志与崩溃":
+            return ["log", "txt", "json", "ips", "crash", "dmp",
+                    "gz", ""].contains(ext)
+        case "临时文件":
+            return images.contains(ext)
+                || ["tmp", "temp", "part", "partial", "crdownload",
+                    "download", "cache", "log"].contains(ext)
+        case "网页缓存":
+            return images.contains(ext)
+                || ["cache", "js", "css", "html", "htm", "json",
+                    "wasm", "txt", "bin"].contains(ext)
+        default:
+            return true   // already manual-tick categories
+        }
+    }
     /// QQ NT accounts: nt_qq_<hash> with nt_data/ or nt_db/.
     /// Display name is a short hash prefix only.
     static func accounts() -> [(name: String, path: String)] {
@@ -118,11 +156,21 @@ enum QQScanner {
         func add(category: String, account: String, label: String,
                  path: String, size: Int64, level: Int, ticked: Bool) {
             guard seenPaths.insert(path).inserted else { return }
+            // Whitelist gate: unknown type in a pre-ticked cache
+            // bucket -> separate manual bucket, never pre-ticked.
+            let unknown = ticked
+                && !isKnownPreTickType(category: category, path: path)
+            let label = unknown ? "未知类型（须手动）" : label
             let key = category + "|" + account + "|" + label
             if accs[key] == nil {
                 accs[key] = Acc(category: category, account: account,
-                                label: label, level: level, ticked: ticked,
-                                note: categoryNote(category))
+                                label: label,
+                                level: unknown ? max(level, 1) : level,
+                                ticked: ticked && !unknown,
+                                note: unknown
+                                    ? categoryNote(category)
+                                        + "；未知文件类型不在白名单，默认不删，须手动确认"
+                                    : categoryNote(category))
             }
             accs[key]?.paths.append(path)
             accs[key]?.size += size
@@ -252,13 +300,17 @@ enum QQScanner {
         addTree(NSHomeDirectory() + "/Library/Caches/com.tencent.qq",
                 category: "临时文件", account: "QQ",
                 label: "全部", level: 0, ticked: true)
+        let running = isRunning
         let buckets = accs.values
             .filter { $0.size > 0 }
             .map { WeChatBucket(id: $0.category + "|" + $0.account + "|" + $0.label,
                                 category: $0.category, account: $0.account,
                                 label: $0.label, paths: $0.paths.sorted(),
                                 size: $0.size, level: $0.level,
-                                defaultTicked: $0.ticked, note: $0.note) }
+                                defaultTicked: $0.ticked && !running,
+                                note: running
+                                    ? $0.note + "；QQ正在运行，已拦截删除，退出QQ后重新扫描再清"
+                                    : $0.note) }
             .sorted {
                 let a = categoryOrder.firstIndex(of: $0.category) ?? 99
                 let b = categoryOrder.firstIndex(of: $1.category) ?? 99
@@ -270,7 +322,12 @@ enum QQScanner {
     }
 
     static func trash(_ bucket: WeChatBucket) -> (ok: Int, okSize: Int64, fails: [String]) {
-        SocialClean.trash(paths: bucket.paths,
+        // Running gate re-checked at delete time (scan-to-delete
+        // race included): never trash files under a live QQ.
+        guard !isRunning else {
+            return (0, 0, ["QQ正在运行，已拦截删除，未动任何文件；退出QQ后重新扫描再清"])
+        }
+        return SocialClean.trash(paths: bucket.paths,
                           roots: [containerRoot,
                                   NSHomeDirectory() + "/Library/Caches/com.tencent.qq"],
                           segments: bannedSegments, exts: bannedExts,

@@ -6,8 +6,10 @@ import CryptoKit
 
 // MARK: - 一键清理 (own implementation; category ideas only, no
 // third-party code). Whitelist scan of known junk locations, every
-// item listed with path+size, default all ticked except
-// 慎删/大文件/重复/近7天构建 (manual) and read-only hints. Removal is PERMANENT (never Trash, no undo, space freed at once). Items the
+// item listed with path+size; tier alone decides pre-ticking
+// (tier 0/1 ticked, tier 2 manual: 慎删/用户文件/大文件/重复/
+// 近7天构建/空容器壳/应用临时与更新残留) plus read-only hints.
+// Removal is PERMANENT (never Trash, no undo, space freed at once). Items the
 // user cannot delete (e.g. root-owned app in Trash) are manual-tick
 // only and excluded from the expected-free total; ticking one by
 // hand pops ONE admin prompt to finish it, never by default.
@@ -27,16 +29,18 @@ struct CleanupItem: Identifiable {
     var level: Int          // 0 可清 / 1 谨慎 / 2 慎删
     var note: String
     var permanent: Bool = false   // already in Trash: removal is final
-    var defaultTicked: Bool = true
-    var tier: Int = 0       // 0/1 默认勾选 / 2 须手动勾（慎删/大文件/重复/近7天构建）
+    var tier: Int = 0       // 唯一勾选开关：0/1 默认勾选 / 2 须手动勾（慎删/用户文件/大文件/重复/近7天构建/空容器壳）
+    var scanMtime: Date? = nil    // 扫描时 mtime，删除前 TOCTOU 复核（普通文件严格比对）
+    var emptyContainerShell: Bool = false  // 空容器壳：删除前复验仍空（无真实文件、无符号链接）
     var reason: String = "" // 为何入选 / 为何不预选
     var sizeKnown: Bool = true
     var readOnly: Bool = false       // iCloud 只读提示，永不勾、永不删
     var verifyPath: String = ""      // 删除前复验：保留件/最新版须仍在
     var verifyHash: String = ""      // 删除前复验：重复文件 SHA256
     var needsAdmin: Bool = false     // 属主非本人/不可写：默认不勾，手动勾才弹管理员密码
-    /// 默认全选：可删项全勾，只有 tier 2（慎删/大文件/重复/
-    /// 近7天构建/未知压缩包）与只读提示须手动。运行中应用的
+    /// 勾选只看 tier：tier 0/1 默认勾，tier 2（慎删/下载与桌面
+    /// 用户文件/大文件/重复/近7天构建/空容器壳）与只读提示须
+    /// 手动。运行中应用的
     /// 缓存也勾也清（直接删除，应用自动重建），不再跳过——
     /// 跳过曾让 69 项 4.6GB 缓存默认不勾，总量少一大截。
     var preselected: Bool { tier <= 1 && !readOnly }
@@ -115,6 +119,73 @@ enum CleanupScanner {
         }
         return false
     }
+    /// 空容器壳判定（扫描与删除前复验共用）：目录本体不是链接，
+    /// 内部除 .DS_Store 与容器元数据 plist 外没有任何真实文件，
+    /// 且没有任何符号链接子项——内部有链接的是已迁移数据骨架
+    /// （链接指向外置盘上的真实数据），绝不算空壳。枚举失败
+    /// （读不了）保守判非空。
+    static func isEmptyContainerShell(_ path: String) -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir),
+              isDir.boolValue, !FS.isSymlink(path),
+              let en = fm.enumerator(atPath: path) else { return false }
+        for case let rel as String in en {
+            let full = path + "/" + rel
+            if FS.isSymlink(full) { return false }
+            let name = (rel as NSString).lastPathComponent
+            if name == ".DS_Store"
+                || name == ".com.apple.containermanagerd.metadata.plist" {
+                continue
+            }
+            var d: ObjCBool = false
+            // Anything that is not a plain directory (regular file,
+            // fifo, socket, vanished-but-listed entry) is real
+            // content: not an empty shell.
+            if !fm.fileExists(atPath: full, isDirectory: &d)
+                || !d.boolValue { return false }
+        }
+        return true
+    }
+    /// TOCTOU 复核（纯函数）：扫描后文件变了就拒绝删除，宁可
+    /// 让用户重新扫描，也不删扫描时没见过的内容。
+    /// - 普通文件/链接：size 与 mtime 都严格比对；
+    /// - 目录：mtime 随子项增删而变、不可靠，只比对递归
+    ///   allocated size（新文件进来大小必变；零字节文件与空
+    ///   目录增删测不出，属已知局限，空容器壳另有仍空复验）；
+    /// - 扫描时大小未知 / 现在测不出 / 普通文件无扫描 mtime
+    ///   记录：拿不准，保守拒绝。
+    /// 返回 nil 表示可删，否则是拒绝说明。
+    static func changeSinceScan(isDirectory: Bool, isSymlink: Bool,
+                                sizeKnown: Bool, scanSize: Int64,
+                                currentSize: Int64?,
+                                scanMtime: Date?,
+                                currentMtime: Date?) -> String? {
+        if !isSymlink {
+            guard sizeKnown else {
+                return "扫描时大小未知，无法复核是否变化，未动；请重新扫描"
+            }
+            guard let currentSize, currentSize >= 0 else {
+                return "现在测不出大小，无法复核是否变化，未动；请重新扫描"
+            }
+            guard currentSize == scanSize else {
+                return "扫描后大小已变化（\(FS.fmtSize(scanSize)) → \(FS.fmtSize(currentSize))），可能有新内容，未动；请重新扫描确认"
+            }
+        }
+        if !isDirectory {
+            guard let scanMtime else {
+                return "无扫描时间记录，无法复核是否变化，未动；请重新扫描"
+            }
+            guard let currentMtime else {
+                return "现在读不到修改时间，无法复核是否变化，未动；请重新扫描"
+            }
+            guard abs(currentMtime.timeIntervalSince(scanMtime)) <= 0.01
+            else {
+                return "扫描后修改时间已变化，文件可能被改过，未动；请重新扫描确认"
+            }
+        }
+        return nil
+    }
     static let whitelistKey = "cleanupWhitelist"
     static func whitelist() -> [String] {
         UserDefaults.standard.stringArray(forKey: whitelistKey) ?? []
@@ -170,16 +241,16 @@ enum CleanupScanner {
         case "开发者缓存": return "Xcode、包管理器、模拟器等可重建缓存"
         case "系统/应用缓存": return "系统与应用缓存、网页存储缓存、窗口状态"
         case "日志": return "应用日志与崩溃报告"
-        case "临时文件": return "超过 1 天未动的临时文件"
-        case "安装包": return "下载/桌面上的安装包与大压缩包"
+        case "临时文件": return "临时文件默认勾；下载/桌面未下载完残留是用户文件，须手动勾"
+        case "安装包": return "下载/桌面上的安装包与压缩包是用户文件，须手动勾确认"
         case "废纸篓": return "已在废纸篓，清理后彻底删除、不可恢复"
         case "旧版本与过时扩展": return "浏览器/工具旧版本与编辑器过时扩展，保留最新版"
-        case "孤儿服务与空壳": return "指向已删应用的启动服务与空容器壳"
+        case "孤儿服务与空壳": return "孤儿启动服务确证残留默认勾；空容器壳可能是已迁移骨架，须手动勾"
         case "云盘与Office": return "云盘与 Office 缓存/日志，不碰同步文件与账号"
-        case "虚拟化缓存": return "虚拟机工具缓存/日志，不碰虚拟机磁盘"
+        case "虚拟化缓存": return "虚拟机工具缓存/日志默认勾（可重新下载），不碰虚拟机磁盘"
         case "AI与开发深水": return "AI 工具缓存默认勾；模型与工作树慎删须手动勾"
         case "Finder元数据": return ".DS_Store 文件夹视图记录，删后自动重建"
-        case "构建产物": return "项目构建产物，默认关；近 7 天用过的须手动勾"
+        case "构建产物": return "项目构建产物超过 7 天未动默认勾；近 7 天用过的须手动勾"
         case "设备备份与固件": return "固件包默认勾；iOS 备份慎删须手动勾"
         case "大文件": return "下载/桌面/文稿里的大文件，须手动勾"
         case "重复文件": return "内容完全相同（SHA256 一致）的多余副本，须手动勾"
@@ -190,13 +261,11 @@ enum CleanupScanner {
         }
     }
 
-    /// 应用残留并入一键清理时的分级：只有残留缓存/日志/窗口状态
-    /// （adviceLevel 0）默认勾选；整沙盒/共享容器、整应用主数据
-    /// (Application Support)、整网页存储 (WebKit)、整网站存储
-    /// (HTTPStorages，含 Cookie) 整项可能含登录/配置/文件，一律
-    /// 慎删 (level 2 / tier 2) 默认不勾、须手动勾——哪怕应用已
-    /// 不存在、残留判定确证，也不能跟着一键清理默认全选被清掉。
-    /// adviceLevel >= 1（谨慎/慎删/不明）的其它残留同样手动勾。
+    /// 应用残留并入一键清理时的分级：确证孤儿（应用已不存在）
+    /// 默认勾选，包括整沙盒/共享容器与整应用主数据；例外是整
+    /// 网页存储 (WebKit)、整网站存储 (HTTPStorages，含 Cookie)、
+    /// 内部含登录/Cookie/聊天数据的整项、近 7 天有活动、非确证
+    /// 孤儿与需管理员权限的，一律慎删 (level 2 / tier 2) 须手动勾。
     static func orphanItem(_ d: DataItem, size: Int64) -> CleanupItem {
         // PAPA rule: confirmed orphan (app gone, exact identity,
         // no app found, not recently active -- refineOrphans already
@@ -233,8 +302,16 @@ enum CleanupScanner {
                 ? "应用残留数据（\(kindLabel)）：应用已不存在，\(d.matchReason)\(advice)；整项可能含登录/配置/文件，慎删须手动勾，直接彻底删除、不可恢复"
                 : "应用残留数据（\(kindLabel)）：应用已不存在，\(d.matchReason)\(advice)；直接彻底删除、不可恢复",
             tier: manual ? 2 : 0,
+            // d.mtime is latest INNER activity, not the top path's
+            // mtime: capture the top path itself for TOCTOU.
+            scanMtime: (try? FileManager.default.attributesOfItem(
+                atPath: d.path))?[.modificationDate] as? Date,
             reason: admin
                 ? "需管理员权限，默认不勾；手动勾选时弹密码一次删完"
+                : !d.isOrphan
+                ? "非确证孤儿，慎删默认不勾，须手动勾"
+                : recent
+                ? "确证孤儿但近 7 天有活动，慎删默认不勾，须手动勾"
                 : manual
                 ? "确证孤儿，但含登录/Cookie/聊天或网页/网站存储，慎删默认不勾，须手动勾"
                 : "确证孤儿（\(d.matchReason)），默认勾选",
@@ -351,8 +428,9 @@ enum CleanupScanner {
         func add(_ category: String, _ name: String, _ path: String,
                  _ level: Int, _ note: String,
                  permanent: Bool = false, minSize: Int64 = 10 * 1024,
-                 defaultTicked: Bool? = nil, tier: Int? = nil,
+                 tier: Int? = nil,
                  reason: String = "", readOnly: Bool = false,
+                 emptyContainerShell: Bool = false,
                  verifyPath: String = "", verifyHash: String = "",
                  sizeOverride: Int64? = nil, sizeKnownOverride: Bool? = nil,
                  allowBrokenLink: Bool = false) {
@@ -390,10 +468,9 @@ enum CleanupScanner {
                 }
             }
             guard known ? size >= minSize : minSize == 0 else { return }
-            // Tier: explicit > level. 默认全选：可清(0)与谨慎(1)
-            // 都勾；慎删(2)须手动。defaultTicked 旧提示不再降级
-            // 谨慎项（旧版本/孤儿服务/更新残留一并默认勾）。
-            _ = defaultTicked
+            // Tier is the ONLY pre-tick switch: explicit tier wins,
+            // else tier = level. 可清(0)/谨慎(1) 默认勾，慎删(2)
+            // 与显式 tier 2（用户文件等）须手动勾。
             var t = tier ?? min(level, 2)
             // 废纸篓顶层聊天/Cookie/登录相关：用户丢弃的可能是
             // 整个应用文件夹，未必意识到里面有聊天库/Cookie。
@@ -420,8 +497,11 @@ enum CleanupScanner {
                 size: max(size, 0),
                 level: trashSensitive ? max(level, 2) : level, note: note,
                 permanent: permanent,
-                defaultTicked: t <= 1 && !readOnly,
-                tier: t, reason: why, sizeKnown: known,
+                tier: t,
+                scanMtime: (try? fm.attributesOfItem(atPath: path))?[
+                    .modificationDate] as? Date,
+                emptyContainerShell: emptyContainerShell,
+                reason: why, sizeKnown: known,
                 readOnly: readOnly,
                 verifyPath: verifyPath, verifyHash: verifyHash,
                 needsAdmin: admin))
@@ -430,12 +510,12 @@ enum CleanupScanner {
                       _ note: String, permanent: Bool = false,
                       minSize: Int64 = 10 * 1024,
                       namePrefix: String = "",
-                      defaultTicked: Bool? = nil, tier: Int? = nil,
+                      tier: Int? = nil,
                       reason: String = "") {
             for e in ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).sorted() {
                 add(category, namePrefix + e, dir + "/" + e, level, note,
                     permanent: permanent, minSize: minSize,
-                    defaultTicked: defaultTicked, tier: tier, reason: reason)
+                    tier: tier, reason: reason)
             }
         }
         // Version-ish ordering: numeric runs compare numerically.
@@ -496,8 +576,7 @@ enum CleanupScanner {
                     : "（保留最新 " + newest + "）"
                 add(category, label + " 旧版本 " + k, dir + "/" + k, 1,
                     note + keptNote,
-                    minSize: 0, defaultTicked: !inBundle,
-                    tier: inBundle ? 2 : 0,
+                    minSize: 0, tier: inBundle ? 2 : 0,
                     reason: inBundle
                         ? "应用包内框架旧版本，删了可能破坏应用代码签名，慎删须手动勾；"
                             + (currentTarget.map { "在用版 \($0) 保留" }
@@ -640,7 +719,8 @@ enum CleanupScanner {
                  namePrefix: "窗口状态 · ")
 
         // 开发者缓存: rebuildable build/package caches. Dependency
-        // stores that need a network re-download are 谨慎, unticked.
+        // stores that need a network re-download are 谨慎 (level 1)
+        // but still tier 1, i.e. pre-ticked: re-downloadable cache.
         children("开发者缓存", home + "/Library/Developer/Xcode/DerivedData",
                  0, "Xcode 构建缓存，下次编译自动重建", namePrefix: "DerivedData · ")
         children("开发者缓存", home + "/Library/Developer/Xcode/iOS DeviceSupport",
@@ -729,20 +809,22 @@ enum CleanupScanner {
         children("临时文件", home + "/Library/Caches/TemporaryItems", 0,
                  "临时文件，删后不影响应用")
 
-        // 安装包: installers sitting in Downloads. 谨慎, unticked --
-        // deleting means re-downloading if needed again.
+        // 安装包: installers in Downloads/Desktop are USER files,
+        // tier 2 manual tick -- never pre-ticked, deleting means
+        // re-downloading if needed again.
         for folder in ["Downloads", "Desktop"] {
             for e in (try? fm.contentsOfDirectory(
                 atPath: home + "/" + folder)) ?? [] {
                 let ext = (e as NSString).pathExtension.lowercased()
                 if ["dmg", "pkg", "iso", "xip", "mpkg"].contains(ext) {
                     add("安装包", e, home + "/" + folder + "/" + e, 1,
-                        "\(folder) 里的安装包，装完可删；删后需要时重新下载",
-                        minSize: 1024 * 1024)
+                        "\(folder) 里的安装包，装完可删；删后需要时重新下载，须手动勾",
+                        minSize: 1024 * 1024, tier: 2,
+                        reason: "用户文件（\(folder) 安装包）不预选，须手动确认装完不用再删")
                 } else if ext == "zip" {
                     // ZIP 内容判定：只看目录清单，不解压。含 .app/
-                    // .pkg/.dmg 才算安装包（默认勾）；没见到安装
-                    // 内容的可能是资料包，须手动勾。
+                    // .pkg/.dmg 才算安装包；没见到安装内容的可能
+                    // 是资料包。两种都是用户文件，一律 tier 2 手动勾。
                     let zp = home + "/" + folder + "/" + e
                     let (_, listing) = FS.run(
                         "/usr/bin/unzip", ["-l", zp])
@@ -752,18 +834,17 @@ enum CleanupScanner {
                         || low.contains(".mpkg")
                     add("安装包", e, zp, 1,
                         isInstaller
-                            ? "\(folder) 里的 ZIP，内含应用/安装包，装完可删"
-                            : "\(folder) 里的大 ZIP，未见应用/安装包内容，可能是资料包",
-                        minSize: 10 * 1024 * 1024,
-                        tier: isInstaller ? 1 : 2,
+                            ? "\(folder) 里的 ZIP，内含应用/安装包，装完可删，须手动勾"
+                            : "\(folder) 里的大 ZIP，未见应用/安装包内容，可能是资料包，须手动勾",
+                        minSize: 10 * 1024 * 1024, tier: 2,
                         reason: isInstaller
-                            ? "ZIP 清单含 .app/.pkg/.dmg，默认勾选"
-                            : "ZIP 清单未见安装内容，不预选，手动确认")
+                            ? "用户文件（ZIP 清单含 .app/.pkg/.dmg）不预选，须手动确认装完不用再删"
+                            : "用户文件（ZIP 清单未见安装内容，可能是资料包）不预选，须手动确认")
                 } else if ["tar", "gz", "tgz", "7z", "rar"].contains(ext) {
                     add("安装包", e, home + "/" + folder + "/" + e, 1,
-                        "\(folder) 里的大压缩包，确认解压完再删",
+                        "\(folder) 里的大压缩包，确认解压完再删，须手动勾",
                         minSize: 10 * 1024 * 1024, tier: 2,
-                        reason: "压缩包内容未判定，不预选，手动确认")
+                        reason: "用户文件（压缩包内容未判定）不预选，须手动确认")
                 }
             }
         }
@@ -893,8 +974,9 @@ enum CleanupScanner {
                 let ext = (e as NSString).pathExtension.lowercased()
                 if ["download", "crdownload", "part", "partial", "aria2", "opdownload", "!ut", "bc!"].contains(ext) {
                     add("临时文件", e, home + "/" + folder + "/" + e, 1,
-                        "未下载完的残留文件，确认不续传再删",
-                        minSize: 100 * 1024)
+                        "未下载完的残留文件，确认不续传再删，须手动勾",
+                        minSize: 100 * 1024, tier: 2,
+                        reason: "用户文件（\(folder) 未下载完残留，可能还要续传）不预选，须手动确认")
                 }
             }
         }
@@ -952,7 +1034,7 @@ enum CleanupScanner {
                     add("旧版本与过时扩展", "过时扩展 " + name,
                         dir + "/" + name, 1,
                         "编辑器扩展旧版本（保留 " + base + "-" + newest.0 + "）",
-                        minSize: 0, defaultTicked: true, tier: 0,
+                        minSize: 0, tier: 0,
                         reason: "过时扩展，最新版保留，默认勾选",
                         verifyPath: dir + "/" + newest.1)
                 }
@@ -962,8 +1044,7 @@ enum CleanupScanner {
                 for name in obj.keys {
                     add("旧版本与过时扩展", "过时扩展 " + name,
                         dir + "/" + name, 1,
-                        "编辑器已标记过时的扩展", minSize: 0,
-                        defaultTicked: true, tier: 0,
+                        "编辑器已标记过时的扩展", minSize: 0, tier: 0,
                         reason: "编辑器已标记过时，默认勾选")
                 }
             }
@@ -985,35 +1066,24 @@ enum CleanupScanner {
             guard let prog, prog.hasPrefix("/"),
                   !fm.fileExists(atPath: prog) else { continue }
             add("孤儿服务与空壳", "孤儿启动服务 " + e, path, 1,
-                "指向已不存在的程序 " + prog + "，登录时只会报错",
-                minSize: 0, defaultTicked: false)
+                "确证孤儿残留：指向已不存在的程序 " + prog + "，登录时只会报错",
+                minSize: 0, tier: 1,
+                reason: "确证孤儿启动服务（程序已不存在），默认勾选")
         }
         // Empty sandbox container shells: metadata + empty skeleton,
-        // no real file anywhere inside.
+        // no real file and NO symlink anywhere inside. A shell whose
+        // skeleton holds symlinks is a migrated-data skeleton (the
+        // links point at the real data elsewhere): never listed.
+        // Tier 2 manual tick, and remove() re-verifies still-empty.
         for c in (try? fm.contentsOfDirectory(
             atPath: home + "/Library/Containers")) ?? [] {
             let path = home + "/Library/Containers/" + c
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: path, isDirectory: &isDir),
-                  isDir.boolValue, !FS.isSymlink(path) else { continue }
-            var real = 0
-            if let en = fm.enumerator(atPath: path) {
-                for case let f as String in en {
-                    let name = (f as NSString).lastPathComponent
-                    if name == ".DS_Store"
-                        || name == ".com.apple.containermanagerd.metadata.plist" {
-                        continue
-                    }
-                    var d: ObjCBool = false
-                    if fm.fileExists(atPath: path + "/" + f, isDirectory: &d),
-                       !d.boolValue { real += 1; break }
-                }
-            }
-            if real == 0 {
-                add("孤儿服务与空壳", "空容器壳 " + c, path, 0,
-                    "沙盒容器只剩空骨架、没有任何真实数据",
-                    minSize: 0, defaultTicked: false)
-            }
+            guard isEmptyContainerShell(path) else { continue }
+            add("孤儿服务与空壳", "空容器壳 " + c, path, 0,
+                "沙盒容器只剩空骨架、没有任何真实数据与符号链接，须手动勾",
+                minSize: 0, tier: 2,
+                reason: "空容器壳不预选（可能是已迁移骨架），须手动确认；删除前会复验仍空",
+                emptyContainerShell: true)
         }
 
         // ---- 应用内非缓存名目录 (depth-3 sweep) ----
@@ -1051,9 +1121,12 @@ enum CleanupScanner {
                     add("应用专项缓存", app + " · " + e, path,
                         cautious ? 1 : 0,
                         cautious
-                            ? "应用临时/更新残留，确认不在更新中再删"
+                            ? "应用临时/更新残留，确认不在更新中再删，须手动勾"
                             : "应用内部缓存，删后自动重建，不碰账号数据",
-                        defaultTicked: !cautious)
+                        tier: cautious ? 2 : 0,
+                        reason: cautious
+                            ? "应用临时/更新残留不预选，须手动确认不在更新中"
+                            : "应用内部缓存，默认勾选")
                     continue
                 }
                 if e == "Partitions" || e == "Default"
@@ -1118,8 +1191,12 @@ enum CleanupScanner {
         ] {
             let lvl = name.contains("盒子") ? 1 : 0
             add("虚拟化缓存", name, home + rel, lvl,
-                "虚拟化工具缓存/日志，不碰虚拟机磁盘",
-                defaultTicked: lvl == 0)
+                lvl == 1
+                    ? "Vagrant 盒子缓存，删后需要时重新下载，不碰虚拟机磁盘"
+                    : "虚拟化工具缓存/日志，不碰虚拟机磁盘",
+                reason: lvl == 1
+                    ? "Vagrant 缓存可重新下载，默认勾选"
+                    : "虚拟化工具缓存/日志，默认勾选")
         }
 
         // ---- AI与开发深水 ----
@@ -1140,7 +1217,9 @@ enum CleanupScanner {
             ("deno 缓存", "/.cache/deno", 1, "Deno 依赖缓存，删后重新下载"),
         ] {
             add("AI与开发深水", name, home + rel, lvl, note,
-                defaultTicked: lvl == 0)
+                reason: lvl == 2
+                    ? "模型/工作树慎删不预选，须手动勾"
+                    : "AI/开发缓存可重新下载或重建，默认勾选")
         }
         // Handoff / clipboard caches (explicit; generic sweeps may
         // already claim some, dedup keeps one listing).
@@ -1350,7 +1429,30 @@ enum CleanupScanner {
         for folder in ["Documents", "Desktop", "Downloads"] {
             dsWalk(home + "/" + folder, 0)
         }
-        dsWalk(home, 3)
+        // Home itself from depth 0 (was 3, which only reached one
+        // level and missed nested .DS_Store); Library and the
+        // folders already walked above are skipped inside.
+        func dsWalkHome(_ dir: String, _ depth: Int) {
+            guard depth <= 4, dsFound < 500 else { return }
+            for e in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
+                if depth == 0, ["Library", "Documents", "Desktop",
+                                "Downloads"].contains(e) { continue }
+                let path = dir + "/" + e
+                if e == ".DS_Store" {
+                    dsFound += 1
+                    add("Finder元数据", ".DS_Store（" + (dir as NSString).lastPathComponent + "）",
+                        path, 0, "文件夹视图记录，删后访达自动重建",
+                        minSize: 0)
+                    continue
+                }
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDir),
+                      isDir.boolValue, !FS.isSymlink(path),
+                      !e.hasPrefix(".") else { continue }
+                dsWalkHome(path, depth + 1)
+            }
+        }
+        dsWalkHome(home, 0)
 
 
         // ---- 外置盘缓存：只扫已在 Papack 里添加的外置盘的
@@ -1420,11 +1522,21 @@ enum CleanupScanner {
                             continue   // 整目录已列，不再往里重复列
                         }
                         extWalk(path, depth + 1, maxDepth, prog)
-                    } else if [".log", ".tmp", ".part", ".crdownload"]
+                    } else if [".log", ".tmp", ".part", ".crdownload",
+                               ".download", ".partial"]
                         .contains(where: { low.hasSuffix($0) }) {
+                        let partial = [".part", ".crdownload", ".download",
+                                       ".partial"].contains(
+                                        where: { low.hasSuffix($0) })
                         add("外置盘缓存", profile.name + " · " + prog + " · " + e,
-                            path, 1, "外置盘 " + profile.name + " 日志/未下载完残留",
-                            reason: "外置盘日志/下载残留，默认勾选")
+                            path, 1,
+                            partial
+                                ? "外置盘 " + profile.name + " 未下载完残留，确认不续传再删，须手动勾"
+                                : "外置盘 " + profile.name + " 日志/临时文件",
+                            tier: partial ? 2 : 1,
+                            reason: partial
+                                ? "用户文件（外置盘未下载完残留，可能还要续传）不预选，须手动确认"
+                                : "外置盘日志/临时文件，默认勾选")
                     }
                 }
             }
@@ -1453,8 +1565,9 @@ enum CleanupScanner {
         children("废纸篓", home + "/.Trash", 0,
                  "已在废纸篓，清理后彻底删除、不可恢复", permanent: true, minSize: 0)
 
-        // 构建产物 (opt-in, default off): project build output with
-        // a sibling project marker, idle over 7 days. 谨慎, unticked.
+        // 构建产物 (opt-in scan): project build output with a
+        // sibling project marker; idle over 7 days pre-ticked,
+        // used within 7 days tier 2 manual.
         if includeBuild {
             let weekAgo = Date().addingTimeInterval(-7 * 24 * 3600)
             let markers: [String: [String]] = [
@@ -1502,7 +1615,6 @@ enum CleanupScanner {
                                 recent ? "项目构建产物，近 7 天用过，默认不勾；删后重新构建即可"
                                        : "项目构建产物，超过 7 天未动；删后重新构建即可",
                                 minSize: 1024 * 1024,
-                                defaultTicked: !recent,
                                 tier: recent ? 2 : 0,
                                 reason: recent
                                     ? "近 7 天用过，不预选，须手动勾"
@@ -1533,7 +1645,8 @@ enum CleanupScanner {
     /// for needsAdmin items the user ticked by hand.
     /// All pre-delete re-verification guards stay: whitelist /
     /// read-only / chat / account-sync-login / symlink / protected
-    /// path / kept-copy / duplicate-hash.
+    /// path / kept-copy / duplicate-hash / empty-shell still-empty
+    /// / TOCTOU size+mtime vs scan time.
     static func remove(_ item: CleanupItem,
                        home: String = NSHomeDirectory()) -> (Bool, String) {
         let fm = FileManager.default
@@ -1593,6 +1706,38 @@ enum CleanupScanner {
                     || path.hasPrefix("/tmp/")
                     || inBundleOld || inExternal else {
                 return (false, "不在扫描范围内，未动")
+            }
+        }
+        // 空容器壳复验：扫描后出现真实文件或符号链接（已迁移
+        // 骨架）就拒绝。仍空时元数据/.DS_Store 的大小抖动不
+        // 算变化，跳过下面的 size 复核（仍空是更强的保证）。
+        // 标记丢失时按类别+名称+路径形态兜底识别。
+        let shellItem = item.emptyContainerShell
+            || (item.category == "孤儿服务与空壳"
+                && item.name.hasPrefix("空容器壳 ")
+                && path.hasPrefix(home + "/Library/Containers/")
+                && !path.dropFirst(
+                    (home + "/Library/Containers/").count)
+                    .contains("/"))
+        if shellItem {
+            guard isEmptyContainerShell(path) else {
+                return (false, "空容器壳复验不过：内部已有真实文件或符号链接（可能是已迁移骨架），未动；请重新扫描")
+            }
+        } else if !brokenLink || item.scanMtime != nil {
+            // TOCTOU：与扫描时 size/mtime 复核，变了拒绝（见
+            // changeSinceScan 的分级规则）。断链只比 mtime。
+            var isDir: ObjCBool = false
+            _ = fm.fileExists(atPath: path, isDirectory: &isDir)
+            let curMtime = (try? fm.attributesOfItem(atPath: path))?[
+                .modificationDate] as? Date
+            if let why = changeSinceScan(
+                isDirectory: isDir.boolValue && !brokenLink,
+                isSymlink: brokenLink,
+                sizeKnown: item.sizeKnown, scanSize: item.size,
+                currentSize: brokenLink ? nil
+                    : FS.allocatedSize(path),
+                scanMtime: item.scanMtime, currentMtime: curMtime) {
+                return (false, why)
             }
         }
         // 手动勾选的无权限项：弹一次管理员密码删完（默认勾选

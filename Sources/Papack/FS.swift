@@ -59,6 +59,13 @@ enum FS {
         for rel in containerRelDirs(kind: kind, root: path) {
             let dir = rel.isEmpty ? path : path + "/" + rel
             for e in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] {
+                // Metadata / .DS_Store links are never migration
+                // evidence: a legacy metadata symlink left behind
+                // after restore (external copy already cleaned)
+                // otherwise resurrects a stale migration record
+                // on every scan (2026-12-25 汽水音乐 Group).
+                if e == ".com.apple.containermanagerd.metadata.plist"
+                    || e == ".DS_Store" { continue }
                 guard let t = linkTarget(dir + "/" + e),
                       t.hasPrefix("/Volumes/") else { continue }
                 let suffix = rel.isEmpty ? "/" + e : "/" + rel + "/" + e
@@ -84,15 +91,60 @@ enum FS {
             let ddir = rel.isEmpty ? dest : dest + "/" + rel
             try? fm.createDirectory(atPath: sdir, withIntermediateDirectories: true)
             for e in (try? fm.contentsOfDirectory(atPath: ddir)) ?? [] {
+                // Preferences at container root level (Group
+                // Containers) are settings: never link them, same
+                // rule as containerMergeLocalChildren.
+                if rel.isEmpty && e == "Preferences" { continue }
+                // Container metadata is system-owned and stays a
+                // real local file: linking it out left a broken
+                // symlink behind on restore (merge/restore skip
+                // it), which scans then read as migration
+                // evidence. A legacy local metadata symlink is
+                // removed so containermanagerd rebuilds the real
+                // file; the external copy is never linked in.
+                if e == ".com.apple.containermanagerd.metadata.plist"
+                    || e == ".DS_Store" {
+                    let schild = sdir + "/" + e
+                    if isSymlink(schild), !removeItem(schild) {
+                        ok = false
+                    }
+                    continue
+                }
                 let dchild = ddir + "/" + e
                 if isSymlink(dchild) { continue }  // skeleton link, stays local
                 let schild = sdir + "/" + e
                 if linkTarget(schild) == dchild { continue }
+                // Never delete the local child before the link
+                // exists: move it to a unique sibling backup first,
+                // create the link, only then delete the backup. If
+                // link creation fails, move the original back
+                // exactly, so a failure leaves the pre-state intact
+                // instead of a missing child.
+                var backup: String? = nil
                 if exists(schild) || isSymlink(schild) {
-                    if !removeItem(schild) { ok = false; continue }
+                    let tmp = schild + ".papack-linking-"
+                        + String(UUID().uuidString.prefix(8))
+                    guard (try? fm.moveItem(atPath: schild, toPath: tmp)) != nil
+                    else { ok = false; continue }
+                    backup = tmp
                 }
                 if (try? fm.createSymbolicLink(atPath: schild,
-                        withDestinationPath: dchild)) == nil { ok = false }
+                        withDestinationPath: dchild)) == nil {
+                    ok = false
+                    if let backup {
+                        if exists(schild) || isSymlink(schild) {
+                            _ = removeItem(schild)  // partial link
+                        }
+                        // If even the move back fails, the original
+                        // stays at the backup path, not deleted.
+                        _ = try? fm.moveItem(atPath: backup, toPath: schild)
+                    }
+                } else if let backup, !removeItem(backup) {
+                    // Link is in place but the local duplicate could
+                    // not be removed: report failure, do not claim
+                    // local keeps nothing but the skeleton.
+                    ok = false
+                }
             }
         }
         return ok
@@ -292,7 +344,22 @@ enum FS {
     /// Preferences / Saved Application State merge the same way so an
     /// external-newer copy is not lost when the external tree is
     /// cleaned; metadata and .DS_Store are system-owned, skipped.
-    static var lastContainerRestoreError = ""
+    /// FS helpers run off the main actor, so every mutable static
+    /// below is guarded by this lock.
+    private static let containerRestoreLock = NSLock()
+    private static var _lastContainerRestoreError = ""
+    static var lastContainerRestoreError: String {
+        get {
+            containerRestoreLock.lock()
+            defer { containerRestoreLock.unlock() }
+            return _lastContainerRestoreError
+        }
+        set {
+            containerRestoreLock.lock()
+            defer { containerRestoreLock.unlock() }
+            _lastContainerRestoreError = newValue
+        }
+    }
     /// Journal of one container restore, for whole-operation rollback:
     /// every child the merge touched, how to put it back exactly.
     /// "link" was a symlink to external (now a local copy),
@@ -301,7 +368,12 @@ enum FS {
     /// newer runtime copy), "replaced" older local file backed up
     /// then replaced by the external copy, "createdDir" skeleton
     /// directory created. Backups live in Application Support staging.
-    struct ContainerRestoreEntry {
+    /// The journal is also appended line by line (JSONL) to
+    /// Application Support/Papack/journal/ as the restore runs, so
+    /// killing the process mid-restore or before commit/rollback
+    /// does not lose the only record of the pre-restore state: the
+    /// next rollback/clear reads it back from disk.
+    struct ContainerRestoreEntry: Codable {
         let local: String; let ext: String
         let action: String; let backup: String
         // Original symlink destination for "link" entries: rollback
@@ -309,12 +381,146 @@ enum FS {
         // equal ext (relative link, or pointing at a former volume).
         var linkTarget: String = ""
     }
-    static var containerRestoreJournals: [String: [ContainerRestoreEntry]] = [:]
-    static var containerRestoreBackupRoots: [String: String] = [:]
+    private struct ContainerRestoreJournalHeader: Codable {
+        let src: String; let kind: String
+        let dest: String; let backupRoot: String
+    }
+    private static var containerRestoreJournals: [String: [ContainerRestoreEntry]] = [:]
+    private static var containerRestoreBackupRoots: [String: String] = [:]
+    private static var containerRestoreJournalFiles: [String: String] = [:]
+    private static var containerRestoreJournalsLoaded = false
+    private static var containerRestoreJournalDir: String {
+        NSHomeDirectory() + "/Library/Application Support/Papack/journal"
+    }
+    private static func containerRestoreJournalFile(backupRoot: String) -> String {
+        containerRestoreJournalDir + "/"
+            + (backupRoot as NSString).lastPathComponent + ".jsonl"
+    }
+    /// Create the journal file with its header line. Best-effort:
+    /// if the journal cannot be written the in-memory journal
+    /// still covers rollback within this process.
+    private static func writeContainerRestoreJournalHeader(
+        file: String, header: ContainerRestoreJournalHeader) -> Bool {
+        guard let data = try? JSONEncoder().encode(header) else { return false }
+        try? FileManager.default.createDirectory(
+            atPath: containerRestoreJournalDir, withIntermediateDirectories: true)
+        containerRestoreLock.lock()
+        defer { containerRestoreLock.unlock() }
+        return FileManager.default.createFile(
+            atPath: file, contents: data + Data("\n".utf8))
+    }
+    private static func appendContainerRestoreJournalEntry(
+        file: String, entry: ContainerRestoreEntry) {
+        guard let data = try? JSONEncoder().encode(entry) else { return }
+        containerRestoreLock.lock()
+        defer { containerRestoreLock.unlock() }
+        guard let fh = FileHandle(forWritingAtPath: file) else { return }
+        _ = try? fh.seekToEnd()
+        try? fh.write(contentsOf: data + Data("\n".utf8))
+        try? fh.close()
+    }
+    private static func readContainerRestoreJournalHeader(
+        file: String) -> ContainerRestoreJournalHeader? {
+        guard let fh = FileHandle(forReadingAtPath: file) else { return nil }
+        defer { try? fh.close() }
+        guard let chunk = try? fh.read(upToCount: 65536), !chunk.isEmpty
+        else { return nil }
+        let line = chunk.split(separator: UInt8(ascii: "\n")).first ?? chunk[...]
+        return try? JSONDecoder().decode(
+            ContainerRestoreJournalHeader.self, from: Data(line))
+    }
+    /// Read persisted journals back into memory, once. Caller must
+    /// hold containerRestoreLock. A torn last line (killed
+    /// mid-append) is skipped, never fatal. In-memory journals
+    /// win over disk: a journal whose file could not be written
+    /// must not be wiped by the load.
+    private static func loadContainerRestoreJournalsLocked() {
+        if containerRestoreJournalsLoaded { return }
+        containerRestoreJournalsLoaded = true
+        let fm = FileManager.default
+        let files = ((try? fm.contentsOfDirectory(
+            atPath: containerRestoreJournalDir)) ?? [])
+            .filter { $0.hasSuffix(".jsonl") }
+            .map { containerRestoreJournalDir + "/" + $0 }
+            .sorted {
+                let da = (try? fm.attributesOfItem(atPath: $0))?[
+                    .modificationDate] as? Date ?? .distantPast
+                let db = (try? fm.attributesOfItem(atPath: $1))?[
+                    .modificationDate] as? Date ?? .distantPast
+                return da < db  // newest last, wins per src below
+            }
+        var disk: [String: ([ContainerRestoreEntry], String, String)] = [:]
+        for file in files {
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)),
+                  let text = String(data: data, encoding: .utf8)
+            else { continue }
+            let lines = text.split(separator: "\n")
+            guard let first = lines.first,
+                  let header = try? JSONDecoder().decode(
+                      ContainerRestoreJournalHeader.self,
+                      from: Data(first.utf8))
+            else { continue }
+            let entries = lines.dropFirst().compactMap {
+                try? JSONDecoder().decode(
+                    ContainerRestoreEntry.self, from: Data($0.utf8))
+            }
+            disk[header.src] = (entries, header.backupRoot, file)
+        }
+        for (src, journal) in disk where containerRestoreJournals[src] == nil {
+            containerRestoreJournals[src] = journal.0
+            containerRestoreBackupRoots[src] = journal.1
+            containerRestoreJournalFiles[src] = journal.2
+        }
+    }
+    private static func storeContainerRestoreJournal(
+        src: String, journal: [ContainerRestoreEntry],
+        backupRoot: String, journalFile: String) {
+        containerRestoreLock.lock()
+        containerRestoreJournals[src] = journal
+        containerRestoreBackupRoots[src] = backupRoot
+        containerRestoreJournalFiles[src] = journalFile
+        containerRestoreLock.unlock()
+        // Commit point: flush the journal file once, so a power
+        // loss after a completed restore still leaves it readable.
+        if let fh = FileHandle(forWritingAtPath: journalFile) {
+            try? fh.synchronize()
+            try? fh.close()
+        }
+    }
     static func clearContainerRestoreJournal(_ src: String) {
-        if let root = containerRestoreBackupRoots[src] { _ = removeItem(root) }
+        containerRestoreLock.lock()
+        loadContainerRestoreJournalsLocked()
+        var roots = Set<String>()
+        var files = Set<String>()
+        if let root = containerRestoreBackupRoots[src] { roots.insert(root) }
+        if let file = containerRestoreJournalFiles[src] { files.insert(file) }
+        // Sweep every persisted journal for this src, including
+        // stale ones from a killed earlier process, so a cleared
+        // journal can never resurrect on the next load.
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(
+            atPath: containerRestoreJournalDir)) ?? []
+        where name.hasSuffix(".jsonl") {
+            let file = containerRestoreJournalDir + "/" + name
+            if let header = readContainerRestoreJournalHeader(file: file),
+               header.src == src {
+                files.insert(file)
+                roots.insert(header.backupRoot)
+            }
+        }
         containerRestoreJournals[src] = nil
         containerRestoreBackupRoots[src] = nil
+        containerRestoreJournalFiles[src] = nil
+        containerRestoreLock.unlock()
+        // backupRoot comes from the persisted header: only ever
+        // delete Papack's own staging roots, never a path a
+        // tampered journal file claims.
+        let stagingPrefix = NSHomeDirectory()
+            + "/Library/Application Support/Papack/tx-journal-"
+        for root in roots where standardized(root).hasPrefix(stagingPrefix) {
+            _ = removeItem(root)
+        }
+        for file in files { _ = removeItem(file) }
     }
     /// Undo a container restore exactly: re-link what was linked,
     /// remove what was copied in, restore backed-up older files,
@@ -323,7 +529,17 @@ enum FS {
     @discardableResult
     static func rollbackContainerRestore(kind: String, src: String, dest: String) -> Bool {
         let fm = FileManager.default
-        guard let journal = containerRestoreJournals[src] else {
+        containerRestoreLock.lock()
+        loadContainerRestoreJournalsLocked()
+        let journal = containerRestoreJournals[src]
+        let backupRoot = containerRestoreBackupRoots[src] ?? ""
+        containerRestoreLock.unlock()
+        guard let journal, !journal.isEmpty else {
+            // No journal (or an empty one from a restore killed
+            // before it touched anything): re-linking the children
+            // is the undo. Clear first so a stale persisted
+            // journal cannot resurrect later.
+            clearContainerRestoreJournal(src)
             return containerLinkChildren(kind: kind, src: src, dest: dest)
         }
         var failed: [String] = []
@@ -359,10 +575,9 @@ enum FS {
         // Rollback incomplete: journal and backups are the only
         // record of the pre-restore state, so they must survive
         // for a retry / manual recovery. Never clear them here.
-        let root = containerRestoreBackupRoots[src] ?? ""
         lastContainerRestoreError = "回滚未完成，未能还原: "
             + failed.joined(separator: "；")
-            + (root.isEmpty ? "" : "。回滚记录与备份保留在 \(root)，未清除")
+            + (backupRoot.isEmpty ? "" : "。回滚记录与备份保留在 \(backupRoot)，未清除")
         return false
     }
     @discardableResult
@@ -372,7 +587,21 @@ enum FS {
         let backupRoot = NSHomeDirectory()
             + "/Library/Application Support/Papack/tx-journal-"
             + UUID().uuidString
+        let journalFile = containerRestoreJournalFile(backupRoot: backupRoot)
+        // A journal still on file for this src is from an earlier
+        // restore that never committed/rolled back (killed
+        // process): this restore supersedes it, so its backups
+        // and journal file go now instead of leaking.
+        clearContainerRestoreJournal(src)
+        _ = writeContainerRestoreJournalHeader(
+            file: journalFile,
+            header: ContainerRestoreJournalHeader(
+                src: src, kind: kind, dest: dest, backupRoot: backupRoot))
         var journal: [ContainerRestoreEntry] = []
+        func record(_ entry: ContainerRestoreEntry) {
+            journal.append(entry)
+            appendContainerRestoreJournalEntry(file: journalFile, entry: entry)
+        }
         func fail(_ path: String, _ why: String) -> Bool {
             lastContainerRestoreError = "\((path as NSString).lastPathComponent) \(why)"
             return false
@@ -389,7 +618,7 @@ enum FS {
                 guard (try? fm.createSymbolicLink(
                     atPath: local, withDestinationPath: t)) != nil
                 else { return fail(local, "骨架链接重建失败") }
-                journal.append(ContainerRestoreEntry(
+                record(ContainerRestoreEntry(
                     local: local, ext: ext, action: "createdLink", backup: ""))
                 return true
             }
@@ -409,7 +638,7 @@ enum FS {
                         atPath: local, withDestinationPath: origTarget)
                     return fail(local, "子项拷回失败")
                 }
-                journal.append(ContainerRestoreEntry(
+                record(ContainerRestoreEntry(
                     local: local, ext: ext, action: "link", backup: "",
                     linkTarget: origTarget))
                 return true
@@ -417,7 +646,7 @@ enum FS {
             if !exists(local) {
                 guard dittoCopy(from: ext, to: local).0
                 else { return fail(local, "子项拷回失败") }
-                journal.append(ContainerRestoreEntry(
+                record(ContainerRestoreEntry(
                     local: local, ext: ext, action: "copied", backup: ""))
                 return true
             }
@@ -455,7 +684,7 @@ enum FS {
                     identicalInWindow = lh == eh
                 }
                 if lDate >= eDate || identicalInWindow {
-                    journal.append(ContainerRestoreEntry(
+                    record(ContainerRestoreEntry(
                         local: local, ext: ext, action: "kept", backup: ""))
                     return true
                 }
@@ -480,7 +709,7 @@ enum FS {
                 _ = dittoCopy(from: backup, to: local)
                 return fail(local, "子项拷回失败")
             }
-            journal.append(ContainerRestoreEntry(
+            record(ContainerRestoreEntry(
                 local: local, ext: ext, action: "replaced", backup: backup))
             return true
         }
@@ -493,12 +722,31 @@ enum FS {
             }
         }
         var ok = true
+        // Legacy metadata symlink (linked out by older builds):
+        // merge() skips metadata, so without this the link would
+        // survive restore and dangle once the external copy is
+        // cleaned, then scans resurrect a stale record from it.
+        // Remove the link only; containermanagerd rebuilds the
+        // real metadata file. Journaled as "link" so a rollback
+        // recreates the exact original link.
+        let metaLocal = src + "/.com.apple.containermanagerd.metadata.plist"
+        if let origTarget = linkTarget(metaLocal) {
+            if removeItem(metaLocal) {
+                record(ContainerRestoreEntry(
+                    local: metaLocal,
+                    ext: dest + "/.com.apple.containermanagerd.metadata.plist",
+                    action: "link", backup: "", linkTarget: origTarget))
+            } else {
+                _ = fail(metaLocal, "元数据链接删除失败")
+                ok = false
+            }
+        }
         for rel in rels {
             let sdir = rel.isEmpty ? src : src + "/" + rel
             let ddir = rel.isEmpty ? dest : dest + "/" + rel
             if !exists(sdir) {
                 try? fm.createDirectory(atPath: sdir, withIntermediateDirectories: true)
-                journal.append(ContainerRestoreEntry(
+                record(ContainerRestoreEntry(
                     local: sdir, ext: ddir, action: "createdDir", backup: ""))
             }
             for e in (try? fm.contentsOfDirectory(atPath: ddir)) ?? [] {
@@ -507,13 +755,11 @@ enum FS {
                 }
             }
         }
-        if ok {
-            containerRestoreJournals[src] = journal
-            containerRestoreBackupRoots[src] = backupRoot
-        } else {
+        storeContainerRestoreJournal(
+            src: src, journal: journal,
+            backupRoot: backupRoot, journalFile: journalFile)
+        if !ok {
             // Single-item atomicity: undo every child already merged.
-            containerRestoreJournals[src] = journal
-            containerRestoreBackupRoots[src] = backupRoot
             _ = rollbackContainerRestore(kind: kind, src: src, dest: dest)
         }
         return ok
@@ -532,6 +778,10 @@ enum FS {
             for e in (try? fm.contentsOfDirectory(atPath: s)) ?? [] {
                 let sp = s + "/" + e, dp = d + "/" + e
                 let r = rel.isEmpty ? e : rel + "/" + e
+                // Never recreate a metadata symlink in the local
+                // skeleton (see containerLinkChildren).
+                if e == ".com.apple.containermanagerd.metadata.plist",
+                   isSymlink(sp) { continue }
                 if let t = linkTarget(sp) {
                     _ = try? fm.createSymbolicLink(atPath: dp, withDestinationPath: t)
                     continue
@@ -999,9 +1249,19 @@ enum FS {
         }
         return count
     }
-    /// Newest modification date inside a folder (for double-data reports,
-    /// so the user can see which side looks current). Report only.
+    /// Newest modification date inside a folder (for double-data
+    /// reports, so the user can see which side looks current). A
+    /// plain file returns its own mtime: enumerating a file yields
+    /// nothing, and nil here read as distantPast in merge conflict
+    /// resolution, so a newer local file always lost to a folder.
     static func newestMtime(_ path: String) -> Date? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+        else { return nil }
+        if !isDir.boolValue {
+            return (try? FileManager.default.attributesOfItem(atPath: path))?[
+                .modificationDate] as? Date
+        }
         var newest: Date? = nil
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
         if let en = FileManager.default.enumerator(at: URL(fileURLWithPath: path),
@@ -1575,10 +1835,54 @@ enum FS {
         while r.count > 1 && r.hasSuffix("/") { r = String(r.dropLast()) }
         return r
     }
+    /// Resolve symlinks even when the tail of `path` does not exist
+    /// yet: resolvingSymlinksInPath alone leaves a nonexistent path
+    /// untouched, so <folder>/<link-to-outside>/new-file would look
+    /// contained. Walk up to the longest existing prefix (lstat, so
+    /// a broken symlink still counts), resolve that prefix, then
+    /// re-attach the nonexistent remainder and standardize — ".."
+    /// in the remainder then collapses against the RESOLVED prefix,
+    /// matching kernel semantics. A symlink prefix (broken or not)
+    /// is followed manually for the same reason. Depth-capped
+    /// against symlink cycles.
+    static func resolvedPath(_ path: String, depth: Int = 0) -> String {
+        if depth > 40 { return standardized(path) }
+        var probe = path
+        if !probe.hasPrefix("/") {
+            probe = FileManager.default.currentDirectoryPath + "/" + probe
+        }
+        while probe.count > 1 && probe.hasSuffix("/") {
+            probe = String(probe.dropLast())
+        }
+        var rest: [String] = []
+        while probe != "/" {
+            var st = stat()
+            if lstat(probe, &st) == 0 { break }
+            rest.insert((probe as NSString).lastPathComponent, at: 0)
+            probe = (probe as NSString).deletingLastPathComponent
+            if probe.isEmpty { probe = "/"; break }
+        }
+        if let dest = linkTarget(probe) {
+            let parent = (probe as NSString).deletingLastPathComponent
+            let target = dest.hasPrefix("/") ? dest : parent + "/" + dest
+            let joined = rest.isEmpty ? target
+                : target + "/" + rest.joined(separator: "/")
+            return resolvedPath(joined, depth: depth + 1)
+        }
+        let resolved = (probe as NSString).resolvingSymlinksInPath
+        if rest.isEmpty { return standardized(resolved) }
+        let base = resolved == "/" ? "" : resolved
+        return standardized(base + "/" + rest.joined(separator: "/"))
+    }
     /// True when `path` is strictly inside `folder` (boundary-safe:
     /// /Volumes/Disk/AppDataEvil is NOT inside /Volumes/Disk/AppData).
+    /// Symlinks are resolved on both sides first (including the
+    /// existing prefix of a not-yet-created path), so a link inside
+    /// the folder pointing outside (or a folder that is itself a
+    /// link) cannot bypass the containment check.
     static func isPath(_ path: String, inside folder: String) -> Bool {
-        let p = standardized(path), f = standardized(folder)
+        let p = resolvedPath(path)
+        let f = resolvedPath(folder)
         return p.hasPrefix(f + "/")
     }
     /// One safe path component from an app display name. A name with
@@ -1592,13 +1896,18 @@ enum FS {
     }
     /// Paths Papack must never remove/trash/replace, whatever a
     /// record or marker claims: roots, system dirs, the home folder
-    /// and its Library, whole volumes, /Applications itself.
+    /// and its Library, whole volumes, /Applications itself, and
+    /// the standard user folders (Documents/Desktop/Downloads/
+    /// Pictures/Music/Movies) themselves. Exact match only: files
+    /// inside those folders are unaffected.
     static func isDangerousRemovalPath(_ path: String) -> Bool {
         let p = standardized(path)
         let home = NSHomeDirectory()
         let banned: Set<String> = ["/", "/Applications", "/System", "/Library",
             "/Users", "/Volumes", "/private", "/etc", "/var", "/tmp",
             home, home + "/Library", home + "/Applications",
+            home + "/Documents", home + "/Desktop", home + "/Downloads",
+            home + "/Pictures", home + "/Music", home + "/Movies",
             home + "/Library/Containers", home + "/Library/Group Containers",
             home + "/Library/Application Support", home + "/Library/Caches",
             home + "/Library/Logs", home + "/Library/WebKit",
@@ -1972,7 +2281,55 @@ enum FS {
             guard removeItem(path) else {
                 return (false, "旧份已备份到 \(dest)，但网络盘原件移除失败，两边都在")
             }
+            pruneTrashBackups(staging: staging, keeping: dest)
             return (true, "网络盘无废纸篓，旧份已备份到本机 \(dest)")
+        }
+    }
+    /// Cap the network-trash staging backups: keep the newest 20
+    /// and at most 2 GiB total, delete the oldest beyond that.
+    /// Only Papack's own backup entries (yyyyMMdd-HHmmss-<8 hex>-
+    /// <name>) directly inside trash-backups are ever deleted, and
+    /// never the backup just created, even if it alone exceeds the
+    /// size cap: it is the only recoverable copy of the item just
+    /// removed. Pruning is best-effort and never fails the trash.
+    private static func pruneTrashBackups(staging: String, keeping keep: String) {
+        let maxCount = 20
+        let maxBytes: Int64 = 2 * 1024 * 1024 * 1024
+        let root = standardized(staging)
+        guard root.hasSuffix("/Library/Application Support/Papack/trash-backups")
+        else { return }
+        let fm = FileManager.default
+        func isBackupName(_ name: String) -> Bool {
+            // 20261225-153428-1A2B3C4D-<original name>
+            let chars = Array(name)
+            guard chars.count > 25, chars[8] == "-", chars[15] == "-",
+                  chars[24] == "-" else { return false }
+            return chars[0..<8].allSatisfy(\.isNumber)
+                && chars[9..<15].allSatisfy(\.isNumber)
+                && chars[16..<24].allSatisfy(\.isHexDigit)
+        }
+        var entries: [(path: String, date: Date, size: Int64)] = []
+        for name in (try? fm.contentsOfDirectory(atPath: root)) ?? []
+        where isBackupName(name) {
+            let p = root + "/" + name
+            let date = (try? fm.attributesOfItem(atPath: p))?[
+                .modificationDate] as? Date ?? .distantPast
+            // A top-level symlink holds no data; never size (or
+            // delete through) its target.
+            let size = isSymlink(p) ? 0 : allocatedSize(p)
+            entries.append((p, date, size))
+        }
+        entries.sort { $0.date < $1.date }  // oldest first
+        var count = entries.count
+        var total = entries.reduce(Int64(0)) { $0 + $1.size }
+        for e in entries {
+            if count <= maxCount && total <= maxBytes { break }
+            if e.path == standardized(keep) { continue }
+            if (try? fm.removeItem(atPath: e.path)) != nil
+                || (!exists(e.path) && !isSymlink(e.path)) {
+                count -= 1
+                total -= e.size
+            }
         }
     }
     static func removeItem(_ path: String) -> Bool {

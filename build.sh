@@ -31,7 +31,18 @@ strip -x "$APP/Contents/MacOS/Papack"
 SIGN_DIR="$HOME/Library/Application Support/Papack/signing"
 SIGN_KC="$SIGN_DIR/papack-signing.keychain-db"
 if [ -f "$SIGN_KC" ] && [ -f "$SIGN_DIR/keychain-pass" ]; then
-  security unlock-keychain -p "$(cat "$SIGN_DIR/keychain-pass")" "$SIGN_KC"
+  # Password via stdin (security -i), never argv: -p would expose
+  # it in `ps` to every local process. A password with whitespace
+  # or quotes cannot ride the interactive parser safely, so fall
+  # back to the interactive prompt (still no argv).
+  IFS= read -r SIGN_PASS < "$SIGN_DIR/keychain-pass" || SIGN_PASS=""
+  case "$SIGN_PASS" in
+    ''|*[[:space:]\"\'\\]*)
+      security unlock-keychain "$SIGN_KC" ;;
+    *)
+      printf 'unlock-keychain -p %s "%s"\n' "$SIGN_PASS" "$SIGN_KC" | security -i >/dev/null ;;
+  esac
+  unset SIGN_PASS
   codesign --force --deep --keychain "$SIGN_KC" --sign "AppMover Local Signing" "$APP"
 else
   codesign --force --deep --sign - "$APP"

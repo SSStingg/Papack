@@ -1152,7 +1152,7 @@ struct ContentView: View {
             Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.wechatBuckets.filter { model.wechatTicks.contains($0.id) }
-            Text(L("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(WeChatScanner.isRunning ? "微信正在运行，建议先退出微信再清，占用中的文件会失败留在原地。" : "")"))
+            Text(L("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(WeChatScanner.isRunning ? "微信正在运行：清理会被拦截、一个文件都不动，先退出微信再重新扫描。" : "")"))
         }
         .confirmationDialog(Text(verbatim: L("再次确认：真的开始清理微信？")), isPresented: $confirmWeChat2) {
             Button(L("开始清理"), role: .destructive) { model.cleanWeChat() }
@@ -1477,7 +1477,7 @@ struct ContentView: View {
             Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.qqBuckets.filter { model.qqTicks.contains($0.id) }
-            Text(L("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(QQScanner.isRunning ? "QQ正在运行，建议先退出QQ再清，占用中的文件会失败留在原地。" : "")"))
+            Text(L("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(QQScanner.isRunning ? "QQ正在运行：清理会被拦截、一个文件都不动，先退出QQ再重新扫描。" : "")"))
         }
         .confirmationDialog(Text(verbatim: L("再次确认：真的开始清理QQ？")), isPresented: $confirmQQ2) {
             Button(L("开始清理"), role: .destructive) { model.cleanQQ() }
@@ -2338,10 +2338,19 @@ struct ContentView: View {
     }
 
     /// One numbered line in a transfer dialog: 1. [类别] 名称 路径 大小
-    func numberedDataRow(_ index: Int, _ d: DataItem) -> some View {
+    /// 推测配对明示「推测」徽标；迁移弹窗里推测项带逐项勾选框
+    /// (guessedTick 非空时)，默认不勾、不勾不迁。
+    func numberedDataRow(_ index: Int, _ d: DataItem,
+                         guessedTick: Binding<Bool>? = nil) -> some View {
         HStack(alignment: .top, spacing: 8) {
+            if let guessedTick {
+                checkBox(state: guessedTick.wrappedValue ? 2 : 0) {
+                    guessedTick.wrappedValue.toggle()
+                }
+            }
             Text(L("\(index).")).font(.body.bold()).monospacedDigit()
                 .frame(width: 30, alignment: .trailing)
+            confidenceBadge(d)
             badge(L(Model.kindLabel(d.kind)),
                   d.kind == "Caches" ? .orange : d.kind == "Logs" ? .purple : d.kind == "WebKit" ? .blue : d.kind == "HTTPStorages" ? .pink : d.kind == "SavedState" ? .indigo : .teal)
             badge(L(Model.adviceLabel(d.adviceLevel)),
@@ -2357,6 +2366,7 @@ struct ContentView: View {
             Spacer()
             sizeText(d.size)
         }
+        .opacity(guessedTick == nil || guessedTick!.wrappedValue ? 1 : 0.5)
     }
     /// Data-only transfer dialog (只迁移数据 / 数据迁回本机):
     /// every detected item on its own numbered line, no paragraph.
@@ -2460,7 +2470,10 @@ struct ContentView: View {
         var dataTotal: Int64 = 0
         for app in selectedApps {
             let pair = model.pairedData(for: app)
-            for d in pair.confirmed + pair.guessed where !d.migrated {
+            // 推测配对默认不迁：只有逐项勾选的才计入释放量。
+            let included = pair.confirmed
+                + pair.guessed.filter { migrateGuessedTicks.contains($0.path) }
+            for d in included where !d.migrated {
                 if seenDataPaths.insert(d.path).inserted {
                     dataTotal += max(0, d.size)
                 }
@@ -2481,7 +2494,7 @@ struct ContentView: View {
                         .toggleStyle(.checkbox)
                     if migrateIncludeData {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L("· APP 和下面逐行列出的数据一起迁到外置盘。"))
+                            Text(L("· APP 和下面确证的数据一起迁到外置盘；推测配对默认不迁，逐项勾选才迁。"))
                             Text(L("· 一个程序一个文件夹，设置不动。"))
                             Text(L("· 原位置留符号链接，照常使用。"))
                         }
@@ -2600,20 +2613,30 @@ struct ContentView: View {
                                 let rows = pair.confirmed + pair.guessed
                                 if rows.contains(where: {
                                     $0.migrated && !$0.linkTarget.hasPrefix(
-                                        model.extDataFolder + "/" + app.name + "/")
+                                        model.extDataFolder + "/" + FS.safeComponent(app.name) + "/")
                                 }) {
-                                    Text(L("已在另一块盘的数据随应用一起合盘迁过来，不分盘。"))
+                                    Text(L("已在另一块盘的确证/勾选数据随应用一起合盘迁过来，不分盘（推测未勾选的不动）。"))
                                         .font(.caption).foregroundStyle(.orange)
                                 }
                                 if rows.isEmpty {
                                     Text(L("本次识别到数据：无")).font(.caption)
                                         .foregroundStyle(.secondary)
                                 } else {
-                                    Text(L("本次识别到数据 \(rows.count) 项，一起迁："))
+                                    Text(L("本次识别到数据 \(rows.count) 项：确证的一起迁；标「推测」的是推测配对，默认不勾、不迁，逐项勾选才迁："))
                                         .font(.caption.bold())
                                     ForEach(Array(rows.enumerated()),
                                             id: \.element.path) { i, d in
-                                        numberedDataRow(i + 1, d)
+                                        if d.confidence == "guessed" {
+                                            numberedDataRow(i + 1, d,
+                                                guessedTick: Binding(
+                                                    get: { migrateGuessedTicks.contains(d.path) },
+                                                    set: { on in
+                                                        if on { migrateGuessedTicks.insert(d.path) }
+                                                        else { migrateGuessedTicks.remove(d.path) }
+                                                    }))
+                                        } else {
+                                            numberedDataRow(i + 1, d)
+                                        }
                                     }
                                 }
                             } else {

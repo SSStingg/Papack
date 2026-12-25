@@ -119,6 +119,23 @@ struct PapackApp: App {
             exit(0)
         }
         if args.count >= 2, args[1] == "--network-audit" {
+            // Destination = the configured active disk profile's app
+            // folder (never a hardcoded personal volume path).
+            let defaults = UserDefaults.standard
+            var destFolder = defaults.string(forKey: "extAppFolder") ?? ""
+            if let json = defaults.string(forKey: "diskProfilesJSON"),
+               let data = json.data(using: .utf8),
+               let profiles = try? JSONDecoder().decode([DiskProfile].self, from: data),
+               !profiles.isEmpty {
+                let activeID = defaults.string(forKey: "activeDiskProfileID") ?? ""
+                destFolder = (profiles.first { $0.id == activeID }
+                              ?? profiles.first)?.appFolder ?? destFolder
+            }
+            guard destFolder.hasPrefix("/") else {
+                FileHandle.standardError.write(Data(
+                    "Papack: --network-audit needs a configured external disk (set one up in Papack first)\n".utf8))
+                exit(2)
+            }
             var paths = Array(args.dropFirst(2))
             if paths.isEmpty {
                 let fm = FileManager.default
@@ -130,7 +147,7 @@ struct PapackApp: App {
                 let name = ((path as NSString).lastPathComponent as NSString)
                     .deletingPathExtension
                 if let msg = FS.networkBundleBlockMessage(
-                    path, name, destFolder: "/Volumes/Mac/MACAPP/Applications") {
+                    path, name, destFolder: destFolder) {
                     print("BLOCK | \(name) | \(msg)")
                 } else {
                     print("ALLOW | \(name)")

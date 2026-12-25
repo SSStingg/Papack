@@ -15,6 +15,8 @@ import CryptoKit
 // user ticks by month after seeing sizes); only plain caches are.
 // Removal moves files to the Trash (recoverable), re-validated
 // per file against the WeChat container root and banned segments.
+// While WeChat is running nothing is pre-ticked and trash() hard-
+// refuses: quit WeChat and rescan first.
 
 struct WeChatBucket: Identifiable {
     var id: String
@@ -112,7 +114,13 @@ enum SocialClean {
                 return t
             }
         }
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM"
+        // Fixed Gregorian + POSIX locale: the user's calendar
+        // (Buddhist/Japanese era years) or locale must not shift
+        // the yyyy-MM bucket label away from path month folders.
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM"
         return df.string(from: mtime)
     }
     static func trash(paths: [String], roots: [String],
@@ -406,13 +414,17 @@ enum WeChatScanner {
                 }
             }
         }
+        let running = isRunning
         let buckets = accs.values
             .filter { $0.size > 0 }
             .map { WeChatBucket(id: $0.category + "|" + $0.account + "|" + $0.label,
                                 category: $0.category, account: $0.account,
                                 label: $0.label, paths: $0.paths.sorted(),
                                 size: $0.size, level: $0.level,
-                                defaultTicked: $0.ticked, note: $0.note) }
+                                defaultTicked: $0.ticked && !running,
+                                note: running
+                                    ? $0.note + "；微信正在运行，已拦截删除，退出微信后重新扫描再清"
+                                    : $0.note) }
             .sorted {
                 let a = categoryOrder.firstIndex(of: $0.category) ?? 99
                 let b = categoryOrder.firstIndex(of: $1.category) ?? 99
@@ -424,7 +436,12 @@ enum WeChatScanner {
     }
 
     static func trash(_ bucket: WeChatBucket) -> (ok: Int, okSize: Int64, fails: [String]) {
-        SocialClean.trash(
+        // Running gate re-checked at delete time (scan-to-delete
+        // race included): never trash files under a live WeChat.
+        guard !isRunning else {
+            return (0, 0, ["微信正在运行，已拦截删除，未动任何文件；退出微信后重新扫描再清"])
+        }
+        return SocialClean.trash(
             paths: bucket.paths, roots: [containerRoot],
             segments: bannedSegments, exts: bannedExts, label: "微信",
             exemptPrefixes: [containerRoot

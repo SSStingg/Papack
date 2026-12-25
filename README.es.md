@@ -46,6 +46,12 @@ Consigue el DMG desde [Releases](https://github.com/SSStingg/Papack/releases/lat
 ./build.sh   # compilar e instalar en /Applications/Papack.app
 ```
 
+## Historial
+
+- **v1.0.2** — Refuerzo de seguridad tras una auditoría completa: instaladores y descargas sin terminar desmarcados por defecto, contenedores vacíos con confirmación manual, carpetas principales protegidas, ajustes de contenedores de grupo en el disco interno, emparejamientos supuestos opcionales y 19 correcciones más. Verificado con migraciones reales de ida y vuelta.
+- **v1.0.1** — Interfaz en 14 idiomas.
+- **v1.0.0** — Primera versión.
+
 ## Licencia
 
 GPL-3.0. Copyright © SSStingg.
