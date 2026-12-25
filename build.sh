@@ -12,6 +12,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Papack"
 cp Info.plist "$APP/Contents/Info.plist"
 [ -f AppIcon.icns ] && cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP/Contents/Resources/l10n"
+cp Resources/l10n/*.json "$APP/Contents/Resources/l10n/"
 # Strip local symbols from the installed binary only (source tree
 # untouched): 8.2MB -> ~3MB. Must run before codesign below so the
 # signature covers the stripped binary; designated requirement stays

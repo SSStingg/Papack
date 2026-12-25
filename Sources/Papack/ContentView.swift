@@ -7,7 +7,7 @@ import CryptoKit
 // MARK: - UI
 
 struct ContentView: View {
-    @StateObject var model = Model()
+    @ObservedObject var model: Model
     @State var confirmMigrate = false
     @State var recordToDelete: MigrationRecord?
     @State var updateRecordToDelete: UpdateHistoryEntry?
@@ -17,6 +17,7 @@ struct ContentView: View {
     @State var migrateIncludeData = true
     @State var migrateGuessedTicks: Set<String> = []
     @State var showDeleteAppSheet = false
+    @AppStorage("papackLanguage") var papackLanguage = "auto"
     @AppStorage("deleteAlsoData") var deleteAlsoData = true  // 同时删除配对数据（默认勾选，记住上次选择）
     @State var deleteAppDataTicks: Set<String> = []   // ticked paired-data paths, default all
     @State var showDeleteDataSheet = false
@@ -223,13 +224,13 @@ struct ContentView: View {
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.system(size: 14, weight: .medium))
                     .frame(width: 20)
-                Text(label).font(.system(size: 13.5, weight: model.tab == tag ? .semibold : .regular))
+                Text(L(label)).font(.system(size: 13.5, weight: model.tab == tag ? .semibold : .regular))
                 if tag == 1 {
                     Image(systemName: dataMenuExpanded && model.tab == 1 ? "chevron.down" : "chevron.right")
                         .font(.caption2).foregroundStyle(model.tab == tag ? .white.opacity(0.85) : .secondary)
                 }
                 Spacer()
-                Text("\(count)").font(.caption.monospacedDigit())
+                Text(L("\(count)")).font(.caption.monospacedDigit())
                     .foregroundStyle(alert && count > 0 ? .white
                                      : model.tab == tag ? .white.opacity(0.85) : .secondary)
                     .padding(.horizontal, 6).padding(.vertical, 1)
@@ -265,7 +266,7 @@ struct ContentView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(selected ? Color.white : goldDeep)
                 }
-                Text("一键清理")
+                Text(L("一键清理"))
                     .font(.system(size: 17, weight: .bold))
                     .tracking(1)
             }
@@ -305,7 +306,7 @@ struct ContentView: View {
         .onHover { cleanupTabHover = $0 }
         .animation(.easeInOut(duration: 0.16), value: cleanupTabHover)
         .animation(.easeInOut(duration: 0.18), value: selected)
-        .help("一键清理：扫描缓存、日志、旧版本等垃圾，确认后直接彻底删除")
+        .help(L("一键清理：扫描缓存、日志、旧版本等垃圾，确认后直接彻底删除"))
     }
 
     /// 微信专清入口：一键清理页扫描圆框下面左侧，微信绿 +
@@ -326,7 +327,7 @@ struct ContentView: View {
                                bubble: selected ? .white : greenDeep,
                                eye: selected ? greenDeep : .white)
                 }
-                Text("微信专清")
+                Text(L("微信专清"))
                     .font(.system(size: 17, weight: .bold))
                     .tracking(1)
             }
@@ -366,7 +367,7 @@ struct ContentView: View {
         .onHover { wechatTabHover = $0 }
         .animation(.easeInOut(duration: 0.16), value: wechatTabHover)
         .animation(.easeInOut(duration: 0.18), value: selected)
-        .help("微信专清：按图片/视频/文件/语音和月份清理微信媒体与缓存，聊天数据库与登录不动")
+        .help(L("微信专清：按图片/视频/文件/语音和月份清理微信媒体与缓存，聊天数据库与登录不动"))
     }
 
     /// QQ专清入口：一键清理页扫描圆框下面右侧，QQ蓝 +
@@ -387,7 +388,7 @@ struct ContentView: View {
                                bubble: selected ? .white : blueDeep,
                                eye: selected ? blueDeep : .white)
                 }
-                Text("QQ专清")
+                Text(L("QQ专清"))
                     .font(.system(size: 17, weight: .bold))
                     .tracking(1)
             }
@@ -427,23 +428,27 @@ struct ContentView: View {
         .onHover { qqTabHover = $0 }
         .animation(.easeInOut(duration: 0.16), value: qqTabHover)
         .animation(.easeInOut(duration: 0.18), value: selected)
-        .help("QQ专清：按图片/视频/文件/语音和月份清理QQ媒体与缓存，聊天数据库与登录不动")
+        .help(L("QQ专清：按图片/视频/文件/语音和月份清理QQ媒体与缓存，聊天数据库与登录不动"))
     }
 
     /// 微信 / QQ 专清左右并排，放在一键清理扫描圆框下面；
     /// 扫完的分类页同样放在圆环下面，免得扫完找不到入口。
-    var socialCleanupEntries: some View {
-        HStack(spacing: 14) {
-            wechatCleanupEntry
-            qqCleanupEntry
+    @ViewBuilder var socialCleanupEntries: some View {
+        // WeChat/QQ cleanup only exists for Chinese users: hide both
+        // entries entirely in every other UI language.
+        if PapackLang.effective == .zhCN || PapackLang.effective == .zhTW {
+            HStack(spacing: 14) {
+                wechatCleanupEntry
+                qqCleanupEntry
+            }
+            .frame(maxWidth: 540)
         }
-        .frame(maxWidth: 540)
     }
 
     func folderCompact(label: String, value: Binding<String>) -> some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(label).font(.caption2).foregroundStyle(.secondary)
+                Text(L(label)).font(.caption2).foregroundStyle(.secondary)
                 Text(value.wrappedValue).font(.caption.monospaced())
                     .lineLimit(1).truncationMode(.middle)
             }
@@ -452,7 +457,7 @@ struct ContentView: View {
                   ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(FS.exists(value.wrappedValue) ? .green : .orange)
-                .help(FS.exists(value.wrappedValue) ? "文件夹存在" : "文件夹不存在（盘没挂载？迁移时会自动创建）")
+                .help(L(FS.exists(value.wrappedValue) ? "文件夹存在" : "文件夹不存在（盘没挂载？迁移时会自动创建）"))
             Button {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = true
@@ -464,7 +469,7 @@ struct ContentView: View {
                 }
             } label: { Image(systemName: "folder") }
             .buttonStyle(.borderless)
-            .help("选择\(label)")
+            .help(L("选择\(label)"))
         }
         .padding(.horizontal, 9).padding(.vertical, 6)
         .background(.white.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
@@ -473,11 +478,11 @@ struct ContentView: View {
 
     var sortPicker: some View {
         HStack(spacing: 5) {
-            Text("排序").font(.caption).foregroundStyle(.secondary)
-            Picker("", selection: $model.sortMode) {
-                Text("体积大到小").tag("size")
-                Text("最新安装").tag("newest")
-                Text("名称").tag("name")
+            Text(L("排序")).font(.caption).foregroundStyle(.secondary)
+            Picker(L(""), selection: $model.sortMode) {
+                Text(L("体积大到小")).tag("size")
+                Text(L("最新安装")).tag("newest")
+                Text(L("名称")).tag("name")
             }
             .labelsHidden().fixedSize()
         }
@@ -486,9 +491,9 @@ struct ContentView: View {
     func dataSubTab(_ tag: String, _ label: String) -> some View {
         Button { model.tab = 1; model.dataCategory = tag } label: {
             HStack(spacing: 6) {
-                Text(label).font(.system(size: 12.5, weight: model.dataCategory == tag ? .semibold : .regular))
+                Text(L(label)).font(.system(size: 12.5, weight: model.dataCategory == tag ? .semibold : .regular))
                 Spacer()
-                Text("\(categoryCount(tag))").font(.caption2.monospacedDigit())
+                Text(L("\(categoryCount(tag))")).font(.caption2.monospacedDigit())
                     .foregroundStyle(model.dataCategory == tag ? Color.accentColor : .secondary)
             }
             .padding(.leading, 30).padding(.trailing, 10).padding(.vertical, 5)
@@ -502,8 +507,8 @@ struct ContentView: View {
 
     func capacityBox(_ title: String, _ bytes: Int64?) -> some View {
         VStack(spacing: 1) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(bytes.map(FS.fmtSize) ?? "未知").font(.caption.bold()).monospacedDigit().lineLimit(1)
+            Text(L(title)).font(.caption2).foregroundStyle(.secondary)
+            Text(L(bytes.map(FS.fmtSize) ?? "未知")).font(.caption.bold()).monospacedDigit().lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 5)
@@ -521,13 +526,13 @@ struct ContentView: View {
                 Capsule().fill(Color.gray.opacity(0.30)).frame(height: 6)
                 HStack(spacing: 5) {
                     Circle().fill(Color.gray).frame(width: 7, height: 7)
-                    Text("正在检测外置盘…").font(.caption2.bold()).foregroundStyle(.secondary)
+                    Text(L("正在检测外置盘…")).font(.caption2.bold()).foregroundStyle(.secondary)
                 }
             } else if connected == false {
                 Capsule().fill(Color.red.opacity(0.35)).frame(height: 6)
                 HStack(spacing: 5) {
                     Circle().fill(Color.red).frame(width: 7, height: 7)
-                    Text("已断开：这块盘没挂载，接上后自动恢复（每 5 秒检测一次）")
+                    Text(L("已断开：这块盘没挂载，接上后自动恢复（每 5 秒检测一次）"))
                         .font(.caption2.bold()).foregroundStyle(.red)
                 }
             } else if let info, info.total > 0 {
@@ -548,7 +553,7 @@ struct ContentView: View {
                     capacityBox("剩余", info.available)
                 }
             } else {
-                Text("容量读取中…")
+                Text(L("容量读取中…"))
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -570,19 +575,19 @@ struct ContentView: View {
                         Circle().fill(mounted == nil ? Color.gray
                                       : mounted == true ? Color.green : Color.red)
                             .frame(width: 7, height: 7)
-                            .help(mounted == nil ? "正在检测…"
+                            .help(L(mounted == nil ? "正在检测…"
                                   : mounted == true ? "已连接"
-                                  : "已断开（盘没挂载，每 5 秒检测一次，接上自动恢复）")
+                                  : "已断开（盘没挂载，每 5 秒检测一次，接上自动恢复）"))
                         if mounted == true,
                            let conn = model.capacityCache[profile.id]?.connection,
                            !conn.isEmpty {
-                            badge(conn, conn == "USB" ? .green : .orange)
+                            badge(L(conn), conn == "USB" ? .green : .orange)
                         }
-                        if mounted == nil { badge("检测中", .gray) }
-                        if mounted == false { badge("已断开", .red) }
-                        if active { badge("当前", .blue) }
+                        if mounted == nil { badge(L("检测中"), .gray) }
+                        if mounted == false { badge(L("已断开"), .red) }
+                        if active { badge(L("当前"), .blue) }
                     }
-                    Text("\(profile.appFolder) · \(profile.dataFolder)")
+                    Text(L("\(profile.appFolder) · \(profile.dataFolder)"))
                         .font(.caption2).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
@@ -591,7 +596,7 @@ struct ContentView: View {
                     Image(systemName: "info.circle").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("查看「\(profile.name)」硬盘信息（容量、格式、健康度）")
+                .help(L("查看「\(profile.name)」硬盘信息（容量、格式、健康度）"))
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(active ? Color.accentColor.opacity(0.12) : Color.white.opacity(0.35),
@@ -602,11 +607,11 @@ struct ContentView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(active ? "新迁移去这块盘" : "点选切换：新迁移去「\(profile.name)」")
+        .help(L(active ? "新迁移去这块盘" : "点选切换：新迁移去「\(profile.name)」"))
         .contextMenu {
-            Button("硬盘信息…") { infoDisk = profile }
-            Button("编辑…") { editingDisk = profile }
-            Button("删除配置…", role: .destructive) { diskToDelete = profile }
+            Button(L("硬盘信息…")) { infoDisk = profile }
+            Button(L("编辑…")) { editingDisk = profile }
+            Button(L("删除配置…"), role: .destructive) { diskToDelete = profile }
                 .disabled(model.diskProfiles.count <= 1)
         }
     }
@@ -615,13 +620,13 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "externaldrive.fill").foregroundStyle(.blue)
-                Text("外置盘").font(.system(size: 13, weight: .bold))
+                Text(L("外置盘")).font(.system(size: 13, weight: .bold))
                 Spacer()
                 Button { showAddDisk = true } label: {
                     Image(systemName: "plus.circle.fill").foregroundStyle(.blue)
                 }
                 .buttonStyle(.plain)
-                .help("添加外置盘（可添加多个，如 Disk、NAS；迁移时选当前用哪个）")
+                .help(L("添加外置盘（可添加多个，如 Disk、NAS；迁移时选当前用哪个）"))
             }
             ForEach(model.diskProfiles) { profile in
                 diskProfileRow(profile)
@@ -629,7 +634,7 @@ struct ContentView: View {
             if let active = model.activeProfile {
                 capacityStatus(active)
             }
-            Text("点选当前盘，新迁移去那里；已迁移的更新时回各自原来的盘。")
+            Text(L("点选当前盘，新迁移去那里；已迁移的更新时回各自原来的盘。"))
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(10)
@@ -645,16 +650,16 @@ struct ContentView: View {
         .sheet(item: $infoDisk) { profile in
             DiskInfoView(profile: profile, canDelete: model.diskProfiles.count > 1) { model.deleteDiskProfile(profile) }
         }
-        .alert("删除外置盘配置「\(diskToDelete?.name ?? "")」？",
+        .alert(Text(verbatim: L("删除外置盘配置「\(diskToDelete?.name ?? "")」？")),
                isPresented: Binding(get: { diskToDelete != nil },
                                     set: { if !$0 { diskToDelete = nil } })) {
-            Button("取消", role: .cancel) { diskToDelete = nil }
-            Button("删除配置", role: .destructive) {
+            Button(L("取消"), role: .cancel) { diskToDelete = nil }
+            Button(L("删除配置"), role: .destructive) {
                 if let p = diskToDelete { model.deleteDiskProfile(p) }
                 diskToDelete = nil
             }
         } message: {
-            Text("只删配置，盘上的应用和数据文件不动。已迁移到这块盘的应用/数据仍按迁移记录和记号文件识别，更新时仍回这块盘。")
+            Text(L("只删配置，盘上的应用和数据文件不动。已迁移到这块盘的应用/数据仍按迁移记录和记号文件识别，更新时仍回这块盘。"))
         }
     }
 
@@ -665,8 +670,8 @@ struct ContentView: View {
                     .resizable().frame(width: 36, height: 36)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Papack").font(.title3.bold())
-                    Text("应用数据搬家与清理").font(.caption).foregroundStyle(.secondary)
+                    Text(L("Papack")).font(.title3.bold())
+                    Text(L("应用数据搬家与清理")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -699,6 +704,29 @@ struct ContentView: View {
             cleanupSidebarTab
                 .padding(.top, 6)
             Spacer()
+            HStack(spacing: 8) {
+                Image(systemName: "globe")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 26, height: 26)
+                Picker("", selection: $papackLanguage) {
+                    ForEach(PapackLang.allCases, id: \.rawValue) { lang in
+                        Text(lang.label).tag(lang.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .onChange(of: papackLanguage) { _ in
+                    // WeChat/QQ tabs don't exist outside Chinese UI:
+                    // switching language while on one returns to cleanup.
+                    let lang = PapackLang.effective
+                    if lang != .zhCN && lang != .zhTW && (model.tab == 5 || model.tab == 6) {
+                        model.tab = 4
+                    }
+                }
+                .pickerStyle(.menu)
+                .controlSize(.regular)
+            }
+            .padding(.bottom, 2)
             HStack(spacing: 6) {
                 Button {
                     if model.hasSelfUpdate { model.performSelfUpdate() }
@@ -707,12 +735,12 @@ struct ContentView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("v\(Model.appVersion)")
+                        Text(L("v\(Model.appVersion)"))
                             .font(.caption).foregroundStyle(.secondary)
                         if model.hasSelfUpdate {
                             Image(systemName: "arrow.up.circle.fill")
                                 .foregroundStyle(.red)
-                            Text("有新版 v\(model.latestVersion ?? "")")
+                            Text(L("有新版 v\(model.latestVersion ?? "")"))
                                 .font(.caption.bold()).foregroundStyle(.red)
                         }
                         if model.updatingSelf { ProgressView().controlSize(.small) }
@@ -720,9 +748,9 @@ struct ContentView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(model.hasSelfUpdate
+                .help(L(model.hasSelfUpdate
                       ? "点一下在线升级到 v\(model.latestVersion ?? "")（下载 GitHub Release 安装包替换并重启）"
-                      : "Papack v\(Model.appVersion)，点击打开 GitHub")
+                      : "Papack v\(Model.appVersion)，点击打开 GitHub"))
             }
         }
         .padding(14)
@@ -739,8 +767,8 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tabTitle).font(.title2.bold())
-                        Text(tabSubtitle).font(.callout).foregroundStyle(.secondary)
+                        Text(L(tabTitle)).font(.title2.bold())
+                        Text(L(tabSubtitle)).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                     // Cleanup/WeChat/QQ tabs have their own scan
@@ -753,21 +781,21 @@ struct ContentView: View {
                         if model.repairing {
                             HStack(spacing: 5) {
                                 ProgressView().controlSize(.small)
-                                Text("修复中…").font(.callout)
+                                Text(L("修复中…")).font(.callout)
                             }
                         } else {
-                            Label("一键修复", systemImage: "wrench.and.screwdriver").font(.callout)
+                            Label(L("一键修复"), systemImage: "wrench.and.screwdriver").font(.callout)
                         }
                     }
                     .disabled(model.operationBusy || model.repairing)
-                    .help("点开先看说明，再开始修复：核对已迁移应用/数据链接、启动台入口、Dock 图标指向。盘没接上时只提示不乱修")
+                    .help(L("点开先看说明，再开始修复：核对已迁移应用/数据链接、启动台入口、Dock 图标指向。盘没接上时只提示不乱修"))
                     Button {
                         model.refresh()
                     } label: {
-                        Label("刷新", systemImage: "arrow.clockwise").font(.callout)
+                        Label(L("刷新"), systemImage: "arrow.clockwise").font(.callout)
                     }
                     .disabled(model.operationBusy)
-                    .help("重新扫描应用与数据")
+                    .help(L("重新扫描应用与数据"))
                     }
                 }
             if model.tab == 0 {
@@ -779,7 +807,7 @@ struct ContentView: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: showMigratedApps ? "chevron.down" : "chevron.right")
                                         .font(.caption.bold())
-                                    Text("已迁移应用（\(model.migrated.count)）").font(.headline)
+                                    Text(L("已迁移应用（\(model.migrated.count)）")).font(.headline)
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -809,8 +837,8 @@ struct ContentView: View {
             HStack {
                 Spacer()
                 if model.tab == 0 {
-                    Text("已选 \(model.selected.count + model.selectedMigrated.count) 个").foregroundStyle(.secondary)
-                    Button("删除选中应用…", role: .destructive) {
+                    Text(L("已选 \(model.selected.count + model.selectedMigrated.count) 个")).foregroundStyle(.secondary)
+                    Button(L("删除选中应用…"), role: .destructive) {
                         var ticks = Set<String>()
                         for app in selectedAppsForDelete {
                             let pair = model.pairedData(for: app)
@@ -820,24 +848,24 @@ struct ContentView: View {
                         showDeleteAppSheet = true
                     }
                     .disabled(model.operationBusy || (model.selected.isEmpty && model.selectedMigrated.isEmpty))
-                    Button("迁回本机") {
+                    Button(L("迁回本机")) {
                         restoreIncludeData = true
                         showRestoreSheet = true
                     }
                     .disabled(model.operationBusy || model.selectedMigrated.isEmpty)
-                    .help("选中已迁移应用后可点：把应用（可选同时数据）迁回本机，外置清理干净")
-                    Button("一键迁移到外置盘") {
+                    .help(L("选中已迁移应用后可点：把应用（可选同时数据）迁回本机，外置清理干净"))
+                    Button(L("一键迁移到外置盘")) {
                         migrateIncludeData = true; migrateGuessedTicks = []
                         showMigrateSheet = true
                     }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.operationBusy || model.selected.isEmpty)
                 } else if model.tab == 1 {
-                    Text("已选 \(model.selectedData.count + model.selectedMigratedData.count) 个").foregroundStyle(.secondary)
-                    Button("数据迁回本机") { showDataRestoreSheet = true }
+                    Text(L("已选 \(model.selectedData.count + model.selectedMigratedData.count) 个")).foregroundStyle(.secondary)
+                    Button(L("数据迁回本机")) { showDataRestoreSheet = true }
                         .disabled(model.operationBusy || model.selectedMigratedData.isEmpty)
-                        .help("选中底部「已迁移数据」后可点：单独把数据迁回本机，原位置链接还原成真实数据")
-                    Button("删除选中数据…", role: .destructive) {
+                        .help(L("选中底部「已迁移数据」后可点：单独把数据迁回本机，原位置链接还原成真实数据"))
+                    Button(L("删除选中数据…"), role: .destructive) {
                         // List EVERYTHING that would be deleted (whole
                         // program group), all ticked by default; the user
                         // unticks what to keep (e.g. cache vs login data).
@@ -856,54 +884,54 @@ struct ContentView: View {
                         .disabled(model.operationBusy
                                   || (model.selectedData.isEmpty
                                       && model.selectedMigratedData.isEmpty))
-                    Button("只迁移数据") { showDataMigrateSheet = true }
+                    Button(L("只迁移数据")) { showDataMigrateSheet = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.operationBusy || !model.dataItems.contains {
                             model.selectedData.contains($0.path) && !$0.migrated })
                 } else if model.tab == 4 {
                     if model.cleanupScanned && !model.cleanupScanning {
                         let ticked = model.cleanupItems.filter { model.cleanupTicks.contains($0.path) }
-                        Text("已勾选 \(ticked.count) 项 · \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))\(model.cleanupActionTicks.isEmpty ? "" : " + 可选操作 \(model.cleanupActionTicks.count) 个") · 点上方圆形按钮清理")
+                        Text(L("已勾选 \(ticked.count) 项 · \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))\(model.cleanupActionTicks.isEmpty ? "" : " + 可选操作 \(model.cleanupActionTicks.count) 个") · 点上方圆形按钮清理"))
                             .foregroundStyle(.secondary)
                     }
                     Button { showCleanupRecords = true } label: {
-                        Label("清理记录", systemImage: "clock.arrow.circlepath")
+                        Label(L("清理记录"), systemImage: "clock.arrow.circlepath")
                     }
-                    .help("查看历次一键清理的扫描与清理结果")
+                    .help(L("查看历次一键清理的扫描与清理结果"))
                 } else if model.tab == 5 {
                     if model.wechatScanned && !model.wechatScanning {
                         let ticked = model.wechatBuckets.filter { model.wechatTicks.contains($0.id) }
-                        Text("已勾选 \(ticked.count) 组 · \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size })) · 点上方圆形按钮清理，移入废纸篓可恢复")
+                        Text(L("已勾选 \(ticked.count) 组 · \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size })) · 点上方圆形按钮清理，移入废纸篓可恢复"))
                             .foregroundStyle(.secondary)
                     }
                 } else if model.tab == 6 {
                     if model.qqScanned && !model.qqScanning {
                         let ticked = model.qqBuckets.filter { model.qqTicks.contains($0.id) }
-                        Text("已勾选 \(ticked.count) 组 · \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size })) · 点上方圆形按钮清理，移入废纸篓可恢复")
+                        Text(L("已勾选 \(ticked.count) 组 · \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size })) · 点上方圆形按钮清理，移入废纸篓可恢复"))
                             .foregroundStyle(.secondary)
                     }
                 } else if model.tab == 3 {
-                    Text(model.pendingUpdates.isEmpty
+                    Text(L(model.pendingUpdates.isEmpty
                          ? "没有待处理的更新双份"
-                         : "待处理 \(model.pendingUpdates.count) 个").foregroundStyle(.secondary)
-                    Text("处理完的记录在「迁移记录」里").foregroundStyle(.secondary)
+                         : "待处理 \(model.pendingUpdates.count) 个")).foregroundStyle(.secondary)
+                    Text(L("处理完的记录在「迁移记录」里")).foregroundStyle(.secondary)
                 } else {
-                    Text("删记录不动文件；记号文件还在，仍可识别").foregroundStyle(.secondary)
+                    Text(L("删记录不动文件；记号文件还在，仍可识别")).foregroundStyle(.secondary)
                     Menu {
-                        Button("扫描重建记录") { model.rebuildRecords(); model.refresh() }
+                        Button(L("扫描重建记录")) { model.rebuildRecords(); model.refresh() }
                             .disabled(model.operationBusy)
-                        Button("清除全部记录", role: .destructive) { confirmClearRecords1 = true }
+                        Button(L("清除全部记录"), role: .destructive) { confirmClearRecords1 = true }
                             .disabled(model.operationBusy
                                       || (model.records.isEmpty && model.moveHistory.isEmpty
                                           && model.updateHistory.isEmpty))
                     } label: {
-                        Label("记录", systemImage: "ellipsis.circle")
+                        Label(L("记录"), systemImage: "ellipsis.circle")
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
                 if model.loading {
                     ProgressView().controlSize(.small)
-                    Text(model.loadProgress).font(.caption).foregroundStyle(.secondary)
+                    Text(L(model.loadProgress)).font(.caption).foregroundStyle(.secondary)
                 }
                 if model.busy { ProgressView().controlSize(.small) }
             }
@@ -947,68 +975,68 @@ struct ContentView: View {
                 }
             }
         }
-        .confirmationDialog("清除全部迁移记录？", isPresented: $confirmClearRecords1) {
-            Button("清除全部记录", role: .destructive) { confirmClearRecords2 = true }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("清除全部迁移记录？")), isPresented: $confirmClearRecords1) {
+            Button(L("清除全部记录"), role: .destructive) { confirmClearRecords2 = true }
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text("迁移记录、更新记录、迁回记录全部清除。只删记录，应用和数据文件都不动；记号文件还在，之后可扫描重建。")
+            Text(L("迁移记录、更新记录、迁回记录全部清除。只删记录，应用和数据文件都不动；记号文件还在，之后可扫描重建。"))
         }
-        .confirmationDialog("再次确认：真的清除全部记录？", isPresented: $confirmClearRecords2) {
-            Button("确认清除全部", role: .destructive) { model.clearAllRecords() }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("再次确认：真的清除全部记录？")), isPresented: $confirmClearRecords2) {
+            Button(L("确认清除全部"), role: .destructive) { model.clearAllRecords() }
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text("这一步会把迁移记录列表清空。文件不动，记号还在。")
+            Text(L("这一步会把迁移记录列表清空。文件不动，记号还在。"))
         }
-        .confirmationDialog("删除这条记录？", isPresented: Binding(
+        .confirmationDialog(Text(verbatim: L("删除这条记录？")), isPresented: Binding(
             get: { recordToDelete != nil }, set: { if !$0 { recordToDelete = nil } })) {
-            Button("只删记录", role: .destructive) {
+            Button(L("只删记录"), role: .destructive) {
                 if let r = recordToDelete { model.deleteRecord(r) }
                 recordToDelete = nil
             }
-            Button("取消", role: .cancel) { recordToDelete = nil }
+            Button(L("取消"), role: .cancel) { recordToDelete = nil }
         } message: {
-            Text("只删除这条记录，应用和数据文件都不动。外置数据里的记号文件还在，之后仍可识别已迁移数据，不用担心。")
+            Text(L("只删除这条记录，应用和数据文件都不动。外置数据里的记号文件还在，之后仍可识别已迁移数据，不用担心。"))
         }
-        .confirmationDialog("删除这条更新记录？", isPresented: Binding(
+        .confirmationDialog(Text(verbatim: L("删除这条更新记录？")), isPresented: Binding(
             get: { updateRecordToDelete != nil }, set: { if !$0 { updateRecordToDelete = nil } })) {
-            Button("只删记录", role: .destructive) {
+            Button(L("只删记录"), role: .destructive) {
                 if let e = updateRecordToDelete { model.deleteUpdateHistory(e) }
                 updateRecordToDelete = nil
             }
-            Button("取消", role: .cancel) { updateRecordToDelete = nil }
+            Button(L("取消"), role: .cancel) { updateRecordToDelete = nil }
         } message: {
-            Text("只删除这条更新处理记录，应用和数据文件都不动。")
+            Text(L("只删除这条更新处理记录，应用和数据文件都不动。"))
         }
-        .confirmationDialog("删除这条迁回记录？", isPresented: Binding(
+        .confirmationDialog(Text(verbatim: L("删除这条迁回记录？")), isPresented: Binding(
             get: { moveRecordToDelete != nil }, set: { if !$0 { moveRecordToDelete = nil } })) {
-            Button("只删记录", role: .destructive) {
+            Button(L("只删记录"), role: .destructive) {
                 if let e = moveRecordToDelete { model.deleteMoveHistory(e) }
                 moveRecordToDelete = nil
             }
-            Button("取消", role: .cancel) { moveRecordToDelete = nil }
+            Button(L("取消"), role: .cancel) { moveRecordToDelete = nil }
         } message: {
-            Text("只删除这条迁回记录，应用和数据文件都不动。")
+            Text(L("只删除这条迁回记录，应用和数据文件都不动。"))
         }
         .sheet(isPresented: Binding(
             get: { model.updateNotice != nil || model.repairResult != nil },
             set: { if !$0 { model.updateNotice = nil; model.repairResult = nil } })) {
             updateNoticeSheet
         }
-        .confirmationDialog("确认处理更新双份？", isPresented: Binding(
+        .confirmationDialog(Text(verbatim: L("确认处理更新双份？")), isPresented: Binding(
             get: { updateToMigrate != nil },
             set: { if !$0 { updateToMigrate = nil } })) {
-            Button(updateToMigrate?.status == "olderInternal" ? "删内置旧版并恢复链接" : (updateToMigrate?.status == "manualDuplicate" ? "处理双份并补记录" : "立即迁移")) {
+            Button(L(updateToMigrate?.status == "olderInternal" ? "删内置旧版并恢复链接" : (updateToMigrate?.status == "manualDuplicate" ? "处理双份并补记录" : "立即迁移"))) {
                 if let item = updateToMigrate { model.migratePendingUpdate(item) }
                 updateToMigrate = nil
             }
-            Button("取消", role: .cancel) { updateToMigrate = nil }
+            Button(L("取消"), role: .cancel) { updateToMigrate = nil }
         } message: {
             if let item = updateToMigrate {
-                Text(item.status == "manualDuplicate"
+                Text(L(item.status == "manualDuplicate"
                      ? "\(item.name) 内外各一份（内置 \(item.internalVersion)，外置 \(item.externalVersion)，无迁移记录）。处理：核对外置副本，内置副本移入废纸篓（可恢复；内置较新时先把新版迁到外置覆盖旧版），原位置恢复链接，补迁移记录和记号文件。数据不碰。"
                      : item.status == "olderInternal"
                      ? "\(item.name)：内置旧版 \(item.internalVersion) 移入废纸篓（可恢复），原位置恢复为指向外置新版 \(item.externalVersion) 的链接。之前连数据一起迁的，数据保持外置并逐项核对；只迁应用的，数据不碰。"
-                     : "\(item.name)：把内置新版 \(item.internalVersion) 迁到外置盘覆盖旧版 \(item.externalVersion)（旧版移入废纸篓，可恢复），原位置恢复链接。之前连数据一起迁的，数据保持外置并逐项核对（两边都有数据完整合并成一份（独有的都保留，同名选较新的，本地不留））；只迁应用的，数据不碰。")
+                     : "\(item.name)：把内置新版 \(item.internalVersion) 迁到外置盘覆盖旧版 \(item.externalVersion)（旧版移入废纸篓，可恢复），原位置恢复链接。之前连数据一起迁的，数据保持外置并逐项核对（两边都有数据完整合并成一份（独有的都保留，同名选较新的，本地不留））；只迁应用的，数据不碰。"))
             }
         }
         .sheet(isPresented: $showRepairIntro) { repairIntroSheet }
@@ -1021,43 +1049,43 @@ struct ContentView: View {
         .sheet(isPresented: $showRestoreSheet) { restoreSheet }
         .sheet(isPresented: $showDeleteAppSheet) { deleteAppSheet }
         .sheet(isPresented: $showDeleteDataSheet) { deleteDataSheet }
-        .confirmationDialog("最后确认：删除应用？", isPresented: $confirmDeleteAppsFinal) {
-            Button("移入废纸篓", role: .destructive) {
+        .confirmationDialog(Text(verbatim: L("最后确认：删除应用？")), isPresented: $confirmDeleteAppsFinal) {
+            Button(L("移入废纸篓"), role: .destructive) {
                 model.deleteApps(selectedAppsForDelete, deleteData: deleteAlsoData, onlyDataPaths: deleteAppDataTicks)
             }
-            Button("取消", role: .cancel) {}
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text(deleteAlsoData ? "选中的应用和勾选的 \(deleteAppDataTicks.count) 项配对数据将移入废纸篓，可在废纸篓恢复。未勾选的数据保留不动。" : "选中的应用将移入废纸篓，可在废纸篓恢复。数据保留不动。")
+            Text(L(deleteAlsoData ? "选中的应用和勾选的 \(deleteAppDataTicks.count) 项配对数据将移入废纸篓，可在废纸篓恢复。未勾选的数据保留不动。" : "选中的应用将移入废纸篓，可在废纸篓恢复。数据保留不动。"))
         }
-        .confirmationDialog("最后确认：删除数据？", isPresented: $confirmDeleteDataFinal) {
-            Button("移入废纸篓", role: .destructive) {
+        .confirmationDialog(Text(verbatim: L("最后确认：删除数据？")), isPresented: $confirmDeleteDataFinal) {
+            Button(L("移入废纸篓"), role: .destructive) {
                 // ONLY the ticked rows; unticked items stay untouched.
                 model.deleteDataItems(
                     deleteDataCandidates.filter { deleteDataTicks.contains($0.path) },
                     exact: true)
             }
-            Button("取消", role: .cancel) {}
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = deleteDataCandidates.filter { deleteDataTicks.contains($0.path) }
             let kept = deleteDataCandidates.count - ticked.count
-            Text("勾选的 \(ticked.count) 项（\(FS.fmtSize(ticked.reduce(0) { $0 + max($1.size, 0) }))）将移入废纸篓，可在废纸篓恢复。"
-                 + (kept > 0 ? "未勾选的 \(kept) 项保留不动。" : ""))
+            Text(L("勾选的 \(ticked.count) 项（\(FS.fmtSize(ticked.reduce(0) { $0 + max($1.size, 0) }))）将移入废纸篓，可在废纸篓恢复。"
+                 + (kept > 0 ? "未勾选的 \(kept) 项保留不动。" : "")))
         }
-        .confirmationDialog("确认一键清理？", isPresented: $confirmCleanup) {
-            Button("继续", role: .destructive) { confirmCleanup2 = true }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("确认一键清理？")), isPresented: $confirmCleanup) {
+            Button(L("继续"), role: .destructive) { confirmCleanup2 = true }
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.cleanupItems.filter { model.cleanupTicks.contains($0.path) }
-            Text("勾选的 \(ticked.count) 项（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将直接彻底删除，不进废纸篓、不可恢复，空间立即释放。未勾选的保留不动；手动勾的需管理员项会弹一次密码，失败的留在原地并写日志。"
+            Text(L("勾选的 \(ticked.count) 项（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将直接彻底删除，不进废纸篓、不可恢复，空间立即释放。未勾选的保留不动；手动勾的需管理员项会弹一次密码，失败的留在原地并写日志。"
                  + (model.cleanupActionTicks.isEmpty ? ""
-                    : "另有手动勾选的可选操作 \(model.cleanupActionTicks.count) 个将执行，标了需管理员的会弹密码框，副作用见每项说明。"))
+                    : "另有手动勾选的可选操作 \(model.cleanupActionTicks.count) 个将执行，标了需管理员的会弹密码框，副作用见每项说明。")))
         }
-        .confirmationDialog("再次确认：真的开始清理？", isPresented: $confirmCleanup2) {
-            Button("开始清理", role: .destructive) { model.cleanSelectedCleanup() }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("再次确认：真的开始清理？")), isPresented: $confirmCleanup2) {
+            Button(L("开始清理"), role: .destructive) { model.cleanSelectedCleanup() }
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.cleanupItems.filter { model.cleanupTicks.contains($0.path) }
-            Text("将彻底删除勾选的 \(ticked.count) 项（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）\(model.cleanupActionTicks.isEmpty ? "" : "和可选操作 \(model.cleanupActionTicks.count) 个")。不进废纸篓、不可恢复，空间立即释放。")
+            Text(L("将彻底删除勾选的 \(ticked.count) 项（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）\(model.cleanupActionTicks.isEmpty ? "" : "和可选操作 \(model.cleanupActionTicks.count) 个")。不进废纸篓、不可恢复，空间立即释放。"))
         }
     }
 
@@ -1067,24 +1095,24 @@ struct ContentView: View {
                   ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                 .font(.system(size: 56))
                 .foregroundStyle(model.cleanupFails.isEmpty ? .green : .orange)
-            Text(model.cleanupFails.isEmpty ? "清理成功" : "清理完成")
+            Text(L(model.cleanupFails.isEmpty ? "清理成功" : "清理完成"))
                 .font(.title.bold())
-            Text("已成功释放 \(FS.fmtSize(model.cleanupFreed))")
+            Text(L("已成功释放 \(FS.fmtSize(model.cleanupFreed))"))
                 .font(.title2)
-            Text("成功 \(model.cleanupOkCount) 项")
+            Text(L("成功 \(model.cleanupOkCount) 项"))
                 .foregroundStyle(.secondary)
             if !model.cleanupFails.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("失败 \(model.cleanupFails.count) 项，留在原地：")
+                        Text(L("失败 \(model.cleanupFails.count) 项，留在原地："))
                             .font(.headline)
                         ForEach(model.cleanupFails, id: \.self) {
-                            Text($0).font(.callout).foregroundStyle(.secondary)
+                            Text(L($0)).font(.callout).foregroundStyle(.secondary)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 180)
             }
-            Button("返回") { cleanupCategory = nil; model.dismissCleanupResultAndRescan() }
+            Button(L("返回")) { cleanupCategory = nil; model.dismissCleanupResultAndRescan() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
@@ -1101,8 +1129,8 @@ struct ContentView: View {
                 VStack(spacing: 18) {
                     Spacer()
                     ProgressView().controlSize(.large)
-                    Text("正在扫描微信数据…").font(.title3.bold())
-                    Text("聊天图片 · 聊天视频 · 聊天文件 · 语音消息\n小程序缓存 · 网页缓存 · 表情包缓存 · 日志 · 临时文件")
+                    Text(L("正在扫描微信数据…")).font(.title3.bold())
+                    Text(L("聊天图片 · 聊天视频 · 聊天文件 · 语音消息\n小程序缓存 · 网页缓存 · 表情包缓存 · 日志 · 临时文件"))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -1119,36 +1147,36 @@ struct ContentView: View {
             }
         }
         .onAppear { model.checkCleanupFDAOnEntry() }
-        .confirmationDialog("确认微信专清？", isPresented: $confirmWeChat) {
-            Button("继续", role: .destructive) { confirmWeChat2 = true }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("确认微信专清？")), isPresented: $confirmWeChat) {
+            Button(L("继续"), role: .destructive) { confirmWeChat2 = true }
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.wechatBuckets.filter { model.wechatTicks.contains($0.id) }
-            Text("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(WeChatScanner.isRunning ? "微信正在运行，建议先退出微信再清，占用中的文件会失败留在原地。" : "")")
+            Text(L("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(WeChatScanner.isRunning ? "微信正在运行，建议先退出微信再清，占用中的文件会失败留在原地。" : "")"))
         }
-        .confirmationDialog("再次确认：真的开始清理微信？", isPresented: $confirmWeChat2) {
-            Button("开始清理", role: .destructive) { model.cleanWeChat() }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("再次确认：真的开始清理微信？")), isPresented: $confirmWeChat2) {
+            Button(L("开始清理"), role: .destructive) { model.cleanWeChat() }
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.wechatBuckets.filter { model.wechatTicks.contains($0.id) }
-            Text("将把勾选的 \(ticked.count) 组（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）移入废纸篓。未勾选的保留不动。")
+            Text(L("将把勾选的 \(ticked.count) 组（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）移入废纸篓。未勾选的保留不动。"))
         }
     }
 
     var wechatDaysPicker: some View {
-        Picker("", selection: Binding(
+        Picker(L(""), selection: Binding(
             get: { model.wechatDays },
             set: { model.wechatDays = $0
                    if model.wechatScanned { model.scanWeChat() } })) {
-            Text("全部时间").tag(0)
-            Text("30天前").tag(30)
-            Text("90天前").tag(90)
-            Text("180天前").tag(180)
-            Text("365天前").tag(365)
+            Text(L("全部时间")).tag(0)
+            Text(L("30天前")).tag(30)
+            Text(L("90天前")).tag(90)
+            Text(L("180天前")).tag(180)
+            Text(L("365天前")).tag(365)
         }
         .pickerStyle(.segmented)
         .frame(width: 380)
-        .help("聊天图片/视频/文件/语音只列这个时间以前的，缓存不受影响")
+        .help(L("聊天图片/视频/文件/语音只列这个时间以前的，缓存不受影响"))
     }
 
     var wechatScanHome: some View {
@@ -1156,12 +1184,12 @@ struct ContentView: View {
             Spacer()
             WeChatLogo(size: 54, bubble: Color(red: 0.07, green: 0.72, blue: 0.32),
                        eye: .white)
-            Text("微信专清").font(.largeTitle.bold())
-            Text("自动识别微信账号，按图片/视频/文件/语音和月份列清单。\n聊天文字记录、数据库、登录、配置绝不列不删；媒体须手动勾，缓存默认勾。")
+            Text(L("微信专清")).font(.largeTitle.bold())
+            Text(L("自动识别微信账号，按图片/视频/文件/语音和月份列清单。\n聊天文字记录、数据库、登录、配置绝不列不删；媒体须手动勾，缓存默认勾。"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                Text("媒体范围").foregroundStyle(.secondary)
+                Text(L("媒体范围")).foregroundStyle(.secondary)
                 wechatDaysPicker
             }
             Button {
@@ -1171,8 +1199,8 @@ struct ContentView: View {
                 VStack(spacing: 4) {
                     WeChatLogo(size: 34, bubble: .white,
                                eye: Color(red: 0.05, green: 0.62, blue: 0.28))
-                    Text("扫描").font(.title3.bold())
-                    Text("微信数据").font(.caption)
+                    Text(L("扫描")).font(.title3.bold())
+                    Text(L("微信数据")).font(.caption)
                 }
                 .foregroundStyle(.white)
                 .frame(width: 128, height: 128)
@@ -1189,7 +1217,7 @@ struct ContentView: View {
                 Button {
                     model.updateNotice = FS.cleanupFullDiskAccessNotice()
                 } label: {
-                    Text("未给完全磁盘访问：微信容器可能扫不全，点此看授权步骤")
+                    Text(L("未给完全磁盘访问：微信容器可能扫不全，点此看授权步骤"))
                         .font(.callout).foregroundStyle(.orange)
                 }
                 .buttonStyle(.plain)
@@ -1209,20 +1237,20 @@ struct ContentView: View {
         return VStack(spacing: 6) {
             HStack(alignment: .center, spacing: 28) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("微信账号")
+                    Text(L("微信账号"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ink)
-                    Text(model.wechatAccounts.isEmpty
+                    Text(L(model.wechatAccounts.isEmpty
                          ? "未找到微信账号数据"
-                         : model.wechatAccounts.joined(separator: "、"))
+                         : model.wechatAccounts.joined(separator: "、")))
                         .font(.system(size: 12.5)).foregroundStyle(.secondary)
                         .padding(.top, 4)
-                    Text(WeChatScanner.isRunning ? "微信正在运行，建议退出后再清媒体"
-                         : "微信未运行，可放心清理")
+                    Text(L(WeChatScanner.isRunning ? "微信正在运行，建议退出后再清媒体"
+                         : "微信未运行，可放心清理"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(WeChatScanner.isRunning ? .orange : .secondary)
                         .padding(.top, 8)
-                    Text("移入废纸篓，可恢复；清空废纸篓才真释放")
+                    Text(L("移入废纸篓，可恢复；清空废纸篓才真释放"))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
@@ -1232,11 +1260,11 @@ struct ContentView: View {
                     VStack(spacing: 3) {
                         if model.busy {
                             ProgressView().controlSize(.small)
-                            Text("清理中").font(.system(size: 13, weight: .semibold))
+                            Text(L("清理中")).font(.system(size: 13, weight: .semibold))
                         } else {
                             WeChatLogo(size: 30, bubble: ticked.isEmpty ? .secondary : green,
                                        eye: .white)
-                            Text("微信专清").font(.system(size: 14, weight: .semibold))
+                            Text(L("微信专清")).font(.system(size: 14, weight: .semibold))
                             Text(FS.fmtSize(release))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .monospacedDigit().opacity(0.72)
@@ -1255,17 +1283,17 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(ticked.isEmpty || model.busy || model.wechatScanning)
-                .help("把已勾选组移入废纸篓，点后二次确认")
+                .help(L("把已勾选组移入废纸篓，点后二次确认"))
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("预计释放").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Text(L("预计释放")).font(.system(size: 12.5)).foregroundStyle(.secondary)
                     Text(FS.fmtSize(release))
                         .font(.system(size: 36, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(ink).padding(.top, 2)
-                    Text("将清 \(ticked.count) 组 · \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件")
+                    Text(L("将清 \(ticked.count) 组 · \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(ink.opacity(0.78)).padding(.top, 6)
-                    Text("媒体与小程序缓存须手动勾")
+                    Text(L("媒体与小程序缓存须手动勾"))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
@@ -1283,14 +1311,14 @@ struct ContentView: View {
                 .stroke(.white.opacity(0.85), lineWidth: 1).padding(1))
             .shadow(color: .black.opacity(0.07), radius: 16, y: 6)
             HStack(spacing: 10) {
-                Text("媒体范围").font(.caption).foregroundStyle(.secondary)
+                Text(L("媒体范围")).font(.caption).foregroundStyle(.secondary)
                 wechatDaysPicker
                 Spacer()
                 Button {
                     wechatCategory = nil
                     model.scanWeChat()
                 } label: {
-                    Label("重新扫描", systemImage: "arrow.clockwise").font(.callout)
+                    Label(L("重新扫描"), systemImage: "arrow.clockwise").font(.callout)
                 }
                 .disabled(model.busy || model.wechatScanning)
             }
@@ -1298,7 +1326,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if model.wechatBuckets.isEmpty {
-                        Text("没有扫到可清理的微信数据（账号未找到，或该时间范围内没有媒体）。")
+                        Text(L("没有扫到可清理的微信数据（账号未找到，或该时间范围内没有媒体）。"))
                             .foregroundStyle(.secondary).padding(.vertical, 24)
                     }
                     ForEach(WeChatScanner.categoryOrder, id: \.self) { category in
@@ -1326,14 +1354,14 @@ struct ContentView: View {
                 .foregroundStyle(Color(red: 0.07, green: 0.66, blue: 0.31))
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(category).font(.headline)
-                Text(WeChatScanner.categoryNote(category))
+                Text(L(category)).font(.headline)
+                Text(L(WeChatScanner.categoryNote(category)))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text(FS.fmtSize(total)).font(.headline).monospacedDigit()
-                Text("\(rows.count) 组 · 已勾选 \(ticked.count) 组 \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))")
+                Text(L("\(rows.count) 组 · 已勾选 \(ticked.count) 组 \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Image(systemName: "chevron.right").foregroundStyle(.secondary)
@@ -1350,24 +1378,24 @@ struct ContentView: View {
         return VStack(spacing: 6) {
             HStack(spacing: 10) {
                 Button { wechatCategory = nil } label: {
-                    Label("返回分类", systemImage: "chevron.left").font(.callout)
+                    Label(L("返回分类"), systemImage: "chevron.left").font(.callout)
                 }
                 Image(systemName: WeChatScanner.categoryIcon(category))
                     .foregroundStyle(Color(red: 0.07, green: 0.66, blue: 0.31))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(category).font(.headline)
-                    Text(WeChatScanner.categoryNote(category))
+                    Text(L(category)).font(.headline)
+                    Text(L(WeChatScanner.categoryNote(category)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 selectAllBox(paths: rows.map(\.id), selection: $model.wechatTicks)
-                Text("\(rows.count) 组 · \(FS.fmtSize(rows.reduce(0) { $0 + $1.size }))")
+                Text(L("\(rows.count) 组 · \(FS.fmtSize(rows.reduce(0) { $0 + $1.size }))"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8)
             List {
                 if rows.isEmpty {
-                    Text("这一类没有可清理项。").foregroundStyle(.secondary)
+                    Text(L("这一类没有可清理项。")).foregroundStyle(.secondary)
                 } else {
                     ForEach(rows) { bucket in wechatRow(bucket) }
                 }
@@ -1389,11 +1417,11 @@ struct ContentView: View {
                 } else { model.wechatTicks.insert(bucket.id) }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(bucket.label == "全部"
+                Text(L(bucket.label == "全部"
                      ? "\(bucket.account) · 全部"
-                     : "\(bucket.account) · \(bucket.label)")
+                     : "\(bucket.account) · \(bucket.label)"))
                     .lineLimit(1)
-                Text("\(bucket.paths.count) 个文件｜\(bucket.note)")
+                Text(L("\(bucket.paths.count) 个文件｜\(bucket.note)"))
                     .font(.caption)
                     .foregroundStyle(bucket.level == 2 ? Color.red.opacity(0.85)
                                      : bucket.level == 1 ? Color.orange.opacity(0.9)
@@ -1401,8 +1429,8 @@ struct ContentView: View {
                     .lineLimit(2)
             }
             Spacer()
-            if !bucket.defaultTicked { badge("须手动", .gray) }
-            badge(bucket.level == 0 ? "🟢可清" : bucket.level == 1 ? "🟠谨慎" : "🔴慎删",
+            if !bucket.defaultTicked { badge(L("须手动"), .gray) }
+            badge(L(bucket.level == 0 ? "🟢可清" : bucket.level == 1 ? "🟠谨慎" : "🔴慎删"),
                   bucket.level == 0 ? .green : bucket.level == 1 ? .orange : .red)
             Text(FS.fmtSize(bucket.size)).foregroundStyle(.secondary)
                 .monospacedDigit().lineLimit(1)
@@ -1426,8 +1454,8 @@ struct ContentView: View {
                 VStack(spacing: 18) {
                     Spacer()
                     ProgressView().controlSize(.large)
-                    Text("正在扫描QQ数据…").font(.title3.bold())
-                    Text("聊天图片 · 聊天视频 · 聊天文件 · 语音消息\n表情包缓存 · 头像缓存 · 网页缓存 · 日志 · 临时文件")
+                    Text(L("正在扫描QQ数据…")).font(.title3.bold())
+                    Text(L("聊天图片 · 聊天视频 · 聊天文件 · 语音消息\n表情包缓存 · 头像缓存 · 网页缓存 · 日志 · 临时文件"))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -1444,36 +1472,36 @@ struct ContentView: View {
             }
         }
         .onAppear { model.checkCleanupFDAOnEntry() }
-        .confirmationDialog("确认QQ专清？", isPresented: $confirmQQ) {
-            Button("继续", role: .destructive) { confirmQQ2 = true }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("确认QQ专清？")), isPresented: $confirmQQ) {
+            Button(L("继续"), role: .destructive) { confirmQQ2 = true }
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.qqBuckets.filter { model.qqTicks.contains($0.id) }
-            Text("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(QQScanner.isRunning ? "QQ正在运行，建议先退出QQ再清，占用中的文件会失败留在原地。" : "")")
+            Text(L("勾选的 \(ticked.count) 组 \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）将移入废纸篓，可在废纸篓恢复，清空废纸篓才真释放空间。聊天文字记录、数据库、登录、配置不动；图片/视频/文件清后需重新下载。\(QQScanner.isRunning ? "QQ正在运行，建议先退出QQ再清，占用中的文件会失败留在原地。" : "")"))
         }
-        .confirmationDialog("再次确认：真的开始清理QQ？", isPresented: $confirmQQ2) {
-            Button("开始清理", role: .destructive) { model.cleanQQ() }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("再次确认：真的开始清理QQ？")), isPresented: $confirmQQ2) {
+            Button(L("开始清理"), role: .destructive) { model.cleanQQ() }
+            Button(L("取消"), role: .cancel) {}
         } message: {
             let ticked = model.qqBuckets.filter { model.qqTicks.contains($0.id) }
-            Text("将把勾选的 \(ticked.count) 组（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）移入废纸篓。未勾选的保留不动。")
+            Text(L("将把勾选的 \(ticked.count) 组（\(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))）移入废纸篓。未勾选的保留不动。"))
         }
     }
 
     var qqDaysPicker: some View {
-        Picker("", selection: Binding(
+        Picker(L(""), selection: Binding(
             get: { model.qqDays },
             set: { model.qqDays = $0
                    if model.qqScanned { model.scanQQ() } })) {
-            Text("全部时间").tag(0)
-            Text("30天前").tag(30)
-            Text("90天前").tag(90)
-            Text("180天前").tag(180)
-            Text("365天前").tag(365)
+            Text(L("全部时间")).tag(0)
+            Text(L("30天前")).tag(30)
+            Text(L("90天前")).tag(90)
+            Text(L("180天前")).tag(180)
+            Text(L("365天前")).tag(365)
         }
         .pickerStyle(.segmented)
         .frame(width: 380)
-        .help("聊天图片/视频/文件/语音只列这个时间以前的，缓存不受影响")
+        .help(L("聊天图片/视频/文件/语音只列这个时间以前的，缓存不受影响"))
     }
 
     var qqScanHome: some View {
@@ -1481,12 +1509,12 @@ struct ContentView: View {
             Spacer()
             QQLogo(size: 54, bubble: Color(red: 0.05, green: 0.55, blue: 1.0),
                        eye: .white)
-            Text("QQ专清").font(.largeTitle.bold())
-            Text("自动识别QQ账号，按图片/视频/文件/语音和月份列清单。\n聊天文字记录、数据库、登录、配置绝不列不删；媒体须手动勾，缓存默认勾。")
+            Text(L("QQ专清")).font(.largeTitle.bold())
+            Text(L("自动识别QQ账号，按图片/视频/文件/语音和月份列清单。\n聊天文字记录、数据库、登录、配置绝不列不删；媒体须手动勾，缓存默认勾。"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                Text("媒体范围").foregroundStyle(.secondary)
+                Text(L("媒体范围")).foregroundStyle(.secondary)
                 qqDaysPicker
             }
             Button {
@@ -1496,8 +1524,8 @@ struct ContentView: View {
                 VStack(spacing: 4) {
                     QQLogo(size: 34, bubble: .white,
                                eye: Color(red: 0.02, green: 0.42, blue: 0.88))
-                    Text("扫描").font(.title3.bold())
-                    Text("QQ数据").font(.caption)
+                    Text(L("扫描")).font(.title3.bold())
+                    Text(L("QQ数据")).font(.caption)
                 }
                 .foregroundStyle(.white)
                 .frame(width: 128, height: 128)
@@ -1514,7 +1542,7 @@ struct ContentView: View {
                 Button {
                     model.updateNotice = FS.cleanupFullDiskAccessNotice()
                 } label: {
-                    Text("未给完全磁盘访问：QQ容器可能扫不全，点此看授权步骤")
+                    Text(L("未给完全磁盘访问：QQ容器可能扫不全，点此看授权步骤"))
                         .font(.callout).foregroundStyle(.orange)
                 }
                 .buttonStyle(.plain)
@@ -1534,20 +1562,20 @@ struct ContentView: View {
         return VStack(spacing: 6) {
             HStack(alignment: .center, spacing: 28) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("QQ账号")
+                    Text(L("QQ账号"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ink)
-                    Text(model.qqAccounts.isEmpty
+                    Text(L(model.qqAccounts.isEmpty
                          ? "未找到QQ账号数据"
-                         : model.qqAccounts.joined(separator: "、"))
+                         : model.qqAccounts.joined(separator: "、")))
                         .font(.system(size: 12.5)).foregroundStyle(.secondary)
                         .padding(.top, 4)
-                    Text(QQScanner.isRunning ? "QQ正在运行，建议退出后再清媒体"
-                         : "QQ未运行，可放心清理")
+                    Text(L(QQScanner.isRunning ? "QQ正在运行，建议退出后再清媒体"
+                         : "QQ未运行，可放心清理"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(QQScanner.isRunning ? .orange : .secondary)
                         .padding(.top, 8)
-                    Text("移入废纸篓，可恢复；清空废纸篓才真释放")
+                    Text(L("移入废纸篓，可恢复；清空废纸篓才真释放"))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
@@ -1557,11 +1585,11 @@ struct ContentView: View {
                     VStack(spacing: 3) {
                         if model.busy {
                             ProgressView().controlSize(.small)
-                            Text("清理中").font(.system(size: 13, weight: .semibold))
+                            Text(L("清理中")).font(.system(size: 13, weight: .semibold))
                         } else {
                             QQLogo(size: 30, bubble: ticked.isEmpty ? .secondary : blue,
                                        eye: .white)
-                            Text("QQ专清").font(.system(size: 14, weight: .semibold))
+                            Text(L("QQ专清")).font(.system(size: 14, weight: .semibold))
                             Text(FS.fmtSize(release))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .monospacedDigit().opacity(0.72)
@@ -1580,17 +1608,17 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(ticked.isEmpty || model.busy || model.qqScanning)
-                .help("把已勾选组移入废纸篓，点后二次确认")
+                .help(L("把已勾选组移入废纸篓，点后二次确认"))
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("预计释放").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Text(L("预计释放")).font(.system(size: 12.5)).foregroundStyle(.secondary)
                     Text(FS.fmtSize(release))
                         .font(.system(size: 36, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(ink).padding(.top, 2)
-                    Text("将清 \(ticked.count) 组 · \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件")
+                    Text(L("将清 \(ticked.count) 组 · \(ticked.reduce(0) { $0 + $1.paths.count }) 个文件"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(ink.opacity(0.78)).padding(.top, 6)
-                    Text("媒体、表情包与动态资源须手动勾")
+                    Text(L("媒体、表情包与动态资源须手动勾"))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
@@ -1608,14 +1636,14 @@ struct ContentView: View {
                 .stroke(.white.opacity(0.85), lineWidth: 1).padding(1))
             .shadow(color: .black.opacity(0.07), radius: 16, y: 6)
             HStack(spacing: 10) {
-                Text("媒体范围").font(.caption).foregroundStyle(.secondary)
+                Text(L("媒体范围")).font(.caption).foregroundStyle(.secondary)
                 qqDaysPicker
                 Spacer()
                 Button {
                     qqCategory = nil
                     model.scanQQ()
                 } label: {
-                    Label("重新扫描", systemImage: "arrow.clockwise").font(.callout)
+                    Label(L("重新扫描"), systemImage: "arrow.clockwise").font(.callout)
                 }
                 .disabled(model.busy || model.qqScanning)
             }
@@ -1623,7 +1651,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if model.qqBuckets.isEmpty {
-                        Text("没有扫到可清理的QQ数据（账号未找到，或该时间范围内没有媒体）。")
+                        Text(L("没有扫到可清理的QQ数据（账号未找到，或该时间范围内没有媒体）。"))
                             .foregroundStyle(.secondary).padding(.vertical, 24)
                     }
                     ForEach(QQScanner.categoryOrder, id: \.self) { category in
@@ -1651,14 +1679,14 @@ struct ContentView: View {
                 .foregroundStyle(Color(red: 0.04, green: 0.48, blue: 0.95))
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(category).font(.headline)
-                Text(QQScanner.categoryNote(category))
+                Text(L(category)).font(.headline)
+                Text(L(QQScanner.categoryNote(category)))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text(FS.fmtSize(total)).font(.headline).monospacedDigit()
-                Text("\(rows.count) 组 · 已勾选 \(ticked.count) 组 \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))")
+                Text(L("\(rows.count) 组 · 已勾选 \(ticked.count) 组 \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Image(systemName: "chevron.right").foregroundStyle(.secondary)
@@ -1675,24 +1703,24 @@ struct ContentView: View {
         return VStack(spacing: 6) {
             HStack(spacing: 10) {
                 Button { qqCategory = nil } label: {
-                    Label("返回分类", systemImage: "chevron.left").font(.callout)
+                    Label(L("返回分类"), systemImage: "chevron.left").font(.callout)
                 }
                 Image(systemName: QQScanner.categoryIcon(category))
                     .foregroundStyle(Color(red: 0.04, green: 0.48, blue: 0.95))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(category).font(.headline)
-                    Text(QQScanner.categoryNote(category))
+                    Text(L(category)).font(.headline)
+                    Text(L(QQScanner.categoryNote(category)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 selectAllBox(paths: rows.map(\.id), selection: $model.qqTicks)
-                Text("\(rows.count) 组 · \(FS.fmtSize(rows.reduce(0) { $0 + $1.size }))")
+                Text(L("\(rows.count) 组 · \(FS.fmtSize(rows.reduce(0) { $0 + $1.size }))"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 8)
             List {
                 if rows.isEmpty {
-                    Text("这一类没有可清理项。").foregroundStyle(.secondary)
+                    Text(L("这一类没有可清理项。")).foregroundStyle(.secondary)
                 } else {
                     ForEach(rows) { bucket in qqRow(bucket) }
                 }
@@ -1714,11 +1742,11 @@ struct ContentView: View {
                 } else { model.qqTicks.insert(bucket.id) }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(bucket.label == "全部"
+                Text(L(bucket.label == "全部"
                      ? "\(bucket.account) · 全部"
-                     : "\(bucket.account) · \(bucket.label)")
+                     : "\(bucket.account) · \(bucket.label)"))
                     .lineLimit(1)
-                Text("\(bucket.paths.count) 个文件｜\(bucket.note)")
+                Text(L("\(bucket.paths.count) 个文件｜\(bucket.note)"))
                     .font(.caption)
                     .foregroundStyle(bucket.level == 2 ? Color.red.opacity(0.85)
                                      : bucket.level == 1 ? Color.orange.opacity(0.9)
@@ -1726,8 +1754,8 @@ struct ContentView: View {
                     .lineLimit(2)
             }
             Spacer()
-            if !bucket.defaultTicked { badge("须手动", .gray) }
-            badge(bucket.level == 0 ? "🟢可清" : bucket.level == 1 ? "🟠谨慎" : "🔴慎删",
+            if !bucket.defaultTicked { badge(L("须手动"), .gray) }
+            badge(L(bucket.level == 0 ? "🟢可清" : bucket.level == 1 ? "🟠谨慎" : "🔴慎删"),
                   bucket.level == 0 ? .green : bucket.level == 1 ? .orange : .red)
             Text(FS.fmtSize(bucket.size)).foregroundStyle(.secondary)
                 .monospacedDigit().lineLimit(1)
@@ -1771,8 +1799,8 @@ struct ContentView: View {
             Spacer()
             Image(systemName: "sparkles")
                 .font(.system(size: 44)).foregroundStyle(.blue)
-            Text("一键清理").font(.largeTitle.bold())
-            Text("扫描后默认全选，不想清的取消勾选。含已添加外置盘的缓存垃圾。\n账号、同步、登录、聊天记录绝不列不删；慎删、大文件与重复文件须手动勾。")
+            Text(L("一键清理")).font(.largeTitle.bold())
+            Text(L("扫描后默认全选，不想清的取消勾选。含已添加外置盘的缓存垃圾。\n账号、同步、登录、聊天记录绝不列不删；慎删、大文件与重复文件须手动勾。"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Button {
@@ -1781,8 +1809,8 @@ struct ContentView: View {
             } label: {
                 VStack(spacing: 4) {
                     Image(systemName: "sparkles").font(.system(size: 26, weight: .bold))
-                    Text("扫描").font(.title3.bold())
-                    Text("可清理数据").font(.caption)
+                    Text(L("扫描")).font(.title3.bold())
+                    Text(L("可清理数据")).font(.caption)
                 }
                 .foregroundStyle(.white)
                 .frame(width: 128, height: 128)
@@ -1796,14 +1824,14 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .disabled(model.cleanupBusy)
             socialCleanupEntries
-            Toggle("含构建产物（默认关）", isOn: $model.cleanupIncludeBuild)
+            Toggle(L("含构建产物（默认关）"), isOn: $model.cleanupIncludeBuild)
                 .toggleStyle(.switch).controlSize(.small)
-                .help("打开后扫描项目里的 node_modules/target/venv 等构建产物（须有项目标记、超过 7 天未动）")
+                .help(L("打开后扫描项目里的 node_modules/target/venv 等构建产物（须有项目标记、超过 7 天未动）"))
             if !model.hasFDA {
                 Button {
                     model.updateNotice = FS.cleanupFullDiskAccessNotice()
                 } label: {
-                    Text("未给完全磁盘访问：容器/信息/邮件/Safari 等位置可能扫不全，点此看授权步骤")
+                    Text(L("未给完全磁盘访问：容器/信息/邮件/Safari 等位置可能扫不全，点此看授权步骤"))
                         .font(.callout).foregroundStyle(.orange)
                 }
                 .buttonStyle(.plain)
@@ -1819,8 +1847,8 @@ struct ContentView: View {
         VStack(spacing: 18) {
             Spacer()
             ProgressView().controlSize(.large)
-            Text("正在扫描可清理数据…").font(.title3.bold())
-            Text("应用残留数据 · 浏览器缓存 · 应用专项缓存 · 外置盘缓存 · 开发者缓存\n系统/应用缓存 · 日志 · 临时文件 · 安装包 · 废纸篓\(model.cleanupIncludeBuild ? " · 构建产物" : "")")
+            Text(L("正在扫描可清理数据…")).font(.title3.bold())
+            Text(L("应用残留数据 · 浏览器缓存 · 应用专项缓存 · 外置盘缓存 · 开发者缓存\n系统/应用缓存 · 日志 · 临时文件 · 安装包 · 废纸篓\(model.cleanupIncludeBuild ? " · 构建产物" : "")"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -1835,10 +1863,10 @@ struct ContentView: View {
     func cleanupStat(_ label: String, _ value: String, _ color: Color) -> some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(label)
+            Text(L(label))
                 .font(.system(size: 12.5)).foregroundStyle(.secondary)
             Spacer(minLength: 12)
-            Text(value)
+            Text(L(value))
                 .font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                 .foregroundStyle(Color(red: 0.13, green: 0.16, blue: 0.20))
         }
@@ -1869,10 +1897,10 @@ struct ContentView: View {
         let track = Color(red: 0.88, green: 0.90, blue: 0.92)
         return HStack(alignment: .center, spacing: 28) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("本机硬盘")
+                Text(L("本机硬盘"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ink)
-                Text("清理后剩余 \(FS.fmtSize(free + ringRelease))")
+                Text(L("清理后剩余 \(FS.fmtSize(free + ringRelease))"))
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .monospacedDigit()
                     .padding(.top, 3).padding(.bottom, 14)
@@ -1900,12 +1928,12 @@ struct ContentView: View {
                     VStack(spacing: 3) {
                         if model.cleanupBusy {
                             ProgressView().controlSize(.small)
-                            Text("清理中")
+                            Text(L("清理中"))
                                 .font(.system(size: 13, weight: .semibold))
                         } else {
                             Image(systemName: "trash")
                                 .font(.system(size: 17, weight: .medium))
-                            Text("一键清理")
+                            Text(L("一键清理"))
                                 .font(.system(size: 14, weight: .semibold))
                             Text(FS.fmtSize(release))
                                 .font(.system(size: 11.5, weight: .medium))
@@ -1931,27 +1959,27 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canClean)
-                .help("彻底删除已勾选项（不进废纸篓、不可恢复），点后二次确认")
+                .help(L("彻底删除已勾选项（不进废纸篓、不可恢复），点后二次确认"))
             }
             .frame(width: 148, height: 148)
             .animation(.easeInOut(duration: 0.45), value: release)
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 0) {
-                Text("预计释放")
+                Text(L("预计释放"))
                     .font(.system(size: 12.5)).foregroundStyle(.secondary)
                 Text(FS.fmtSize(release))
                     .font(.system(size: 36, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(ink)
                     .padding(.top, 2)
-                Text("将清 \(ticked.count) 项"
+                Text(L("将清 \(ticked.count) 项"
                      + (model.cleanupActionTicks.isEmpty ? ""
-                        : "，可选操作 \(model.cleanupActionTicks.count) 个"))
+                        : "，可选操作 \(model.cleanupActionTicks.count) 个")))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(ink.opacity(0.78))
                     .padding(.top, 6)
-                Text(localRelease < release
+                Text(L(localRelease < release
                      ? "本机释放 \(FS.fmtSize(localRelease))，其余为外置盘"
-                     : "不想清的在下方取消勾选")
+                     : "不想清的在下方取消勾选"))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
@@ -1978,22 +2006,22 @@ struct ContentView: View {
             cleanupHero
             socialCleanupEntries
             HStack(spacing: 10) {
-                Text("慎删、大文件、重复、近7天构建、可选操作须手动勾")
+                Text(L("慎删、大文件、重复、近7天构建、可选操作须手动勾"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if !model.cleanupWhitelist.isEmpty {
-                    Menu("白名单 \(model.cleanupWhitelist.count)") {
+                    Menu(L("白名单 \(model.cleanupWhitelist.count)")) {
                         ForEach(model.cleanupWhitelist, id: \.self) {
-                            Text($0)
+                            Text(L($0))
                         }
                         Divider()
-                        Button("清空白名单并重扫") {
+                        Button(L("清空白名单并重扫")) {
                             model.clearCleanupWhitelist()
                         }
                     }
                     .font(.callout)
                 }
-                Toggle("含构建产物", isOn: Binding(
+                Toggle(L("含构建产物"), isOn: Binding(
                     get: { model.cleanupIncludeBuild },
                     set: { model.cleanupIncludeBuild = $0; model.scanCleanup() }))
                     .toggleStyle(.switch).controlSize(.small)
@@ -2001,7 +2029,7 @@ struct ContentView: View {
                     cleanupCategory = nil
                     model.scanCleanup()
                 } label: {
-                    Label("重新扫描", systemImage: "arrow.clockwise").font(.callout)
+                    Label(L("重新扫描"), systemImage: "arrow.clockwise").font(.callout)
                 }
                 .disabled(model.cleanupBusy)
             }
@@ -2042,21 +2070,21 @@ struct ContentView: View {
                     .frame(width: 28)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(category).font(.headline)
-                Text(category == "构建产物" && rows.isEmpty
+                Text(L(category)).font(.headline)
+                Text(L(category == "构建产物" && rows.isEmpty
                      ? "没有扫到构建产物"
-                     : CleanupScanner.categoryNote(category))
+                     : CleanupScanner.categoryNote(category)))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(isActions ? "\(actions.count) 个"
+                Text(L(isActions ? "\(actions.count) 个"
                      : rows.contains { !$0.sizeKnown }
-                     ? "≥" + FS.fmtSize(total) : FS.fmtSize(total))
+                     ? "≥" + FS.fmtSize(total) : FS.fmtSize(total)))
                     .font(.headline).monospacedDigit()
-                Text(isActions
+                Text(L(isActions
                      ? "已勾选 \(model.cleanupActionTicks.count) 个"
-                     : "\(rows.count) 项 · 已勾选 \(ticked.count) 项 \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))")
+                     : "\(rows.count) 项 · 已勾选 \(ticked.count) 项 \(FS.fmtSize(ticked.reduce(0) { $0 + $1.size }))"))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Image(systemName: "chevron.right")
@@ -2076,20 +2104,20 @@ struct ContentView: View {
                 Button {
                     cleanupCategory = nil
                 } label: {
-                    Label("返回分类", systemImage: "chevron.left").font(.callout)
+                    Label(L("返回分类"), systemImage: "chevron.left").font(.callout)
                 }
                 Image(systemName: CleanupScanner.categoryIcon(category))
                     .foregroundStyle(.blue)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(category).font(.headline)
-                    Text(CleanupScanner.categoryNote(category))
+                    Text(L(category)).font(.headline)
+                    Text(L(CleanupScanner.categoryNote(category)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if category != "可选操作" {
                     selectAllBox(paths: rows.filter { !$0.readOnly }.map(\.path),
                                  selection: $model.cleanupTicks)
-                    Text("\(rows.count) 项 · \(FS.fmtSize(rows.reduce(0) { $0 + $1.size }))")
+                    Text(L("\(rows.count) 项 · \(FS.fmtSize(rows.reduce(0) { $0 + $1.size }))"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -2100,7 +2128,7 @@ struct ContentView: View {
                         cleanupActionRow(action)
                     }
                 } else if rows.isEmpty {
-                    Text("这一类没有可清理项。").foregroundStyle(.secondary)
+                    Text(L("这一类没有可清理项。")).foregroundStyle(.secondary)
                 } else {
                     ForEach(rows) { item in cleanupRow(item) }
                 }
@@ -2123,16 +2151,16 @@ struct ContentView: View {
                 } else { model.cleanupActionTicks.insert(action.id) }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(action.title).lineLimit(1)
-                Text(action.note).font(.caption)
+                Text(L(action.title)).lineLimit(1)
+                Text(L(action.note)).font(.caption)
                     .foregroundStyle(Color.orange.opacity(0.95))
                 Text(action.command).font(.caption2.monospaced())
                     .foregroundStyle(.secondary).lineLimit(1)
                     .truncationMode(.middle)
             }
             Spacer()
-            badge("可选", .gray)
-            if action.needsAdmin { badge("需管理员", .red) }
+            badge(L("可选"), .gray)
+            if action.needsAdmin { badge(L("需管理员"), .red) }
         }
         .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
         .contentShape(Rectangle())
@@ -2156,8 +2184,8 @@ struct ContentView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).lineLimit(1)
-                Text(item.reason.isEmpty ? item.note
-                     : item.note + "｜" + item.reason).font(.caption)
+                Text(L(item.reason.isEmpty ? item.note
+                     : item.note + "｜" + item.reason)).font(.caption)
                     .foregroundStyle(item.level == 2 ? Color.red.opacity(0.85)
                                      : item.level == 1 ? Color.orange.opacity(0.9)
                                      : Color.green.opacity(0.9))
@@ -2166,11 +2194,11 @@ struct ContentView: View {
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            if item.readOnly { badge("只读", .gray) }
-            if item.tier == 2 && !item.readOnly { badge("须手动", .gray) }
-            badge(item.level == 0 ? "🟢可清" : item.level == 1 ? "🟠谨慎" : "🔴慎删",
+            if item.readOnly { badge(L("只读"), .gray) }
+            if item.tier == 2 && !item.readOnly { badge(L("须手动"), .gray) }
+            badge(L(item.level == 0 ? "🟢可清" : item.level == 1 ? "🟠谨慎" : "🔴慎删"),
                   item.level == 0 ? .green : item.level == 1 ? .orange : .red)
-            Text(item.sizeLabel).foregroundStyle(.secondary)
+            Text(L(item.sizeLabel)).foregroundStyle(.secondary)
                 .monospacedDigit().lineLimit(1)
                 .frame(width: 86, alignment: .trailing)
         }
@@ -2184,12 +2212,12 @@ struct ContentView: View {
             } else { model.cleanupTicks.insert(item.path) }
         }
         .contextMenu {
-            Button("在访达显示") {
+            Button(L("在访达显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting(
                     [URL(fileURLWithPath: item.path)])
             }
             if !item.readOnly {
-                Button("加入白名单（以后不列）") {
+                Button(L("加入白名单（以后不列）")) {
                     model.addCleanupWhitelist(item)
                 }
             }
@@ -2204,7 +2232,7 @@ struct ContentView: View {
     }
 
     func badge(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.caption2.bold())
+        Text(L(text)).font(.caption2.bold())
             .padding(.horizontal, 5).padding(.vertical, 1)
             .background(color.opacity(0.15), in: Capsule())
             .foregroundStyle(color)
@@ -2214,9 +2242,9 @@ struct ContentView: View {
     /// line up regardless of the size text next to it).
     func confidenceBadge(_ d: DataItem) -> some View {
         Group {
-            if d.confidence == "confirmed" { badge("确证", .green) }
-            else if d.confidence == "guessed" { badge("推测", .orange) }
-            else { badge("未知", .gray) }
+            if d.confidence == "confirmed" { badge(L("确证"), .green) }
+            else if d.confidence == "guessed" { badge(L("推测"), .orange) }
+            else { badge(L("未知"), .gray) }
         }
         .frame(width: 46, alignment: .center)
     }
@@ -2225,10 +2253,10 @@ struct ContentView: View {
     /// size column aligned on rows without a status.
     func statusBadge(_ d: DataItem) -> some View {
         Group {
-            if d.isOrphan { badge("孤儿数据·本体已删", .red) }
-            else if d.isSuspectedOrphan { badge("疑似孤儿", .orange) }
-            else if d.isSystem { badge("系统", .gray) }
-            else if d.migrated { badge("已迁移", .blue) }
+            if d.isOrphan { badge(L("孤儿数据·本体已删"), .red) }
+            else if d.isSuspectedOrphan { badge(L("疑似孤儿"), .orange) }
+            else if d.isSystem { badge(L("系统"), .gray) }
+            else if d.migrated { badge(L("已迁移"), .blue) }
             else { Color.clear.frame(height: 1) }
         }
         .frame(width: 124, alignment: .center)
@@ -2254,40 +2282,40 @@ struct ContentView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text("\(d.appName) · \(d.name)").lineLimit(1)
+                    Text(L("\(d.appName) · \(d.name)")).lineLimit(1)
                     // Category first (数据/缓存/日志/网页缓存/网站存储/
                     // 窗口状态/图标): labelled only when actually known.
                     if !Model.kindLabel(d.kind).isEmpty {
-                        badge(Model.kindLabel(d.kind),
+                        badge(L(Model.kindLabel(d.kind)),
                               d.kind == "Caches" ? .orange : d.kind == "Logs" ? .purple : d.kind == "WebKit" ? .blue : d.kind == "HTTPStorages" ? .pink : d.kind == "SavedState" ? .indigo : .teal)
                     }
                     if !Model.contentHint(d).isEmpty {
-                        badge(Model.contentHint(d), .brown)
+                        badge(L(Model.contentHint(d)), .brown)
                     }
                     // 删除建议等级: 可清/谨慎/慎删/不明, so one glance
                     // tells what may be cleared and what must not.
-                    badge(Model.adviceLabel(d.adviceLevel),
+                    badge(L(Model.adviceLabel(d.adviceLevel)),
                           d.adviceLevel == 0 ? .green
                             : d.adviceLevel == 1 ? .orange
                             : d.adviceLevel == 2 ? .red : .gray)
                     if plain {
-                        if d.migrated { badge("已迁移", .blue) }
+                        if d.migrated { badge(L("已迁移"), .blue) }
                     } else {
-                        if d.confidence == "confirmed" { badge("确证", .green) }
-                        else if d.confidence == "guessed" { badge("推测", .orange) }
-                        else { badge("未知", .gray) }
-                        if d.isOrphan { badge("孤儿数据·本体已删", .red) }
-                        if d.isSuspectedOrphan { badge("疑似孤儿", .orange) }
-                        if d.migrated { badge("已迁移", .blue) }
+                        if d.confidence == "confirmed" { badge(L("确证"), .green) }
+                        else if d.confidence == "guessed" { badge(L("推测"), .orange) }
+                        else { badge(L("未知"), .gray) }
+                        if d.isOrphan { badge(L("孤儿数据·本体已删"), .red) }
+                        if d.isSuspectedOrphan { badge(L("疑似孤儿"), .orange) }
+                        if d.migrated { badge(L("已迁移"), .blue) }
                         if let migrateMark {
-                            badge(migrateMark ? "会迁移" : "不迁移", migrateMark ? .green : .gray)
+                            badge(L(migrateMark ? "会迁移" : "不迁移"), migrateMark ? .green : .gray)
                         }
                     }
                 }
-                Text(d.migrated ? "\(d.path) → \(d.linkTarget)" : d.path)
+                Text(L(d.migrated ? "\(d.path) → \(d.linkTarget)" : d.path))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if !d.adviceText.isEmpty {
-                    Text(d.adviceText)
+                    Text(L(d.adviceText))
                         .font(.caption2)
                         .foregroundStyle(d.adviceLevel == 2 ? Color.red.opacity(0.85)
                                          : d.adviceLevel == 0 ? Color.green.opacity(0.9)
@@ -2295,12 +2323,12 @@ struct ContentView: View {
                         .lineLimit(2)
                 }
                 if !d.breakdownText.isEmpty {
-                    Text(d.breakdownText)
+                    Text(L(d.breakdownText))
                         .font(.caption2).foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
                 if !plain {
-                    Text(d.matchReason).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(L(d.matchReason)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -2312,17 +2340,17 @@ struct ContentView: View {
     /// One numbered line in a transfer dialog: 1. [类别] 名称 路径 大小
     func numberedDataRow(_ index: Int, _ d: DataItem) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Text("\(index).").font(.body.bold()).monospacedDigit()
+            Text(L("\(index).")).font(.body.bold()).monospacedDigit()
                 .frame(width: 30, alignment: .trailing)
-            badge(Model.kindLabel(d.kind),
+            badge(L(Model.kindLabel(d.kind)),
                   d.kind == "Caches" ? .orange : d.kind == "Logs" ? .purple : d.kind == "WebKit" ? .blue : d.kind == "HTTPStorages" ? .pink : d.kind == "SavedState" ? .indigo : .teal)
-            badge(Model.adviceLabel(d.adviceLevel),
+            badge(L(Model.adviceLabel(d.adviceLevel)),
                   d.adviceLevel == 0 ? .green
                     : d.adviceLevel == 1 ? .orange
                     : d.adviceLevel == 2 ? .red : .gray)
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(d.appName) · \(d.name)").lineLimit(1)
-                Text(d.migrated && !d.linkTarget.isEmpty ? "\(d.path) → \(d.linkTarget)" : d.path)
+                Text(L("\(d.appName) · \(d.name)")).lineLimit(1)
+                Text(L(d.migrated && !d.linkTarget.isEmpty ? "\(d.path) → \(d.linkTarget)" : d.path))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -2348,27 +2376,27 @@ struct ContentView: View {
         let freeLocal = FS.freeSpace(at: NSHomeDirectory())
         let spaceShort = restore && freeLocal > 0 && total > freeLocal
         return VStack(alignment: .leading, spacing: 12) {
-            Text(restore ? "确认数据迁回本机？" : "确认只迁移数据？")
+            Text(L(restore ? "确认数据迁回本机？" : "确认只迁移数据？"))
                 .font(.title3.bold())
             VStack(alignment: .leading, spacing: 3) {
-                Text("· 只迁数据，应用不动。")
+                Text(L("· 只迁数据，应用不动。"))
                 if restore {
-                    Text("· 下面每一项拷回本机原位置，链接还原成真实文件夹。")
-                    Text("· 迁回成功后，外置盘上的这些数据自动删除，清理干净。")
-                    Text("· 迁回前先检测本机空间，不够会提示清理空间、一个都不动。")
+                    Text(L("· 下面每一项拷回本机原位置，链接还原成真实文件夹。"))
+                    Text(L("· 迁回成功后，外置盘上的这些数据自动删除，清理干净。"))
+                    Text(L("· 迁回前先检测本机空间，不够会提示清理空间、一个都不动。"))
                     if spaceShort {
-                        Text("⚠ 本地空间不够：迁回需 \(FS.fmtSize(total))，本机只剩 \(FS.fmtSize(freeLocal))。请清理空间后再迁回。")
+                        Text(L("⚠ 本地空间不够：迁回需 \(FS.fmtSize(total))，本机只剩 \(FS.fmtSize(freeLocal))。请清理空间后再迁回。"))
                             .foregroundStyle(.red).bold()
                     } else if freeLocal > 0 {
-                        Text("· 本机剩余 \(FS.fmtSize(freeLocal))，空间够。")
+                        Text(L("· 本机剩余 \(FS.fmtSize(freeLocal))，空间够。"))
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("· 下面每一项整组挪到外置盘，一个程序一个文件夹。")
-                    Text("· 原位置留符号链接，应用照常使用；设置不动。")
-                    Text("· 对应应用正在运行时会跳过，先关闭应用再迁移。")
+                    Text(L("· 下面每一项整组挪到外置盘，一个程序一个文件夹。"))
+                    Text(L("· 原位置留符号链接，应用照常使用；设置不动。"))
+                    Text(L("· 对应应用正在运行时会跳过，先关闭应用再迁移。"))
                 }
-                Text("· 本次识别到 \(groups.count) 个程序、\(items.count) 项数据，共 \(FS.fmtSize(total))：")
+                Text(L("· 本次识别到 \(groups.count) 个程序、\(items.count) 项数据，共 \(FS.fmtSize(total))："))
                     .bold()
             }
             .font(.callout)
@@ -2379,8 +2407,8 @@ struct ContentView: View {
                             HStack(spacing: 6) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: g.appPath))
                                     .resizable().frame(width: 20, height: 20)
-                                Text(g.title).font(.body.bold())
-                                badge("\(g.items.count) 项", .blue)
+                                Text(L(g.title)).font(.body.bold())
+                                badge(L("\(g.items.count) 项"), .blue)
                                 Spacer()
                                 Text(FS.fmtSize(g.total)).monospacedDigit()
                             }
@@ -2392,7 +2420,7 @@ struct ContentView: View {
                         Divider()
                     }
                     if groups.isEmpty {
-                        Text("没有选中的数据。").foregroundStyle(.secondary)
+                        Text(L("没有选中的数据。")).foregroundStyle(.secondary)
                             .padding(12)
                     }
                 }
@@ -2404,11 +2432,11 @@ struct ContentView: View {
             .frame(minHeight: 280)
             HStack {
                 Spacer()
-                Button("取消") {
+                Button(L("取消")) {
                     if restore { showDataRestoreSheet = false }
                     else { showDataMigrateSheet = false }
                 }
-                Button(restore ? "迁回本机" : "迁移数据") {
+                Button(L(restore ? "迁回本机" : "迁移数据")) {
                     if restore {
                         showDataRestoreSheet = false
                         model.restoreSelectedData()
@@ -2448,29 +2476,29 @@ struct ContentView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    (Text("确认迁移到外置盘").font(.title3.bold()) + Text("「\(model.activeProfile?.name ?? "")」").font(.system(size: 24, weight: .heavy)).foregroundColor(.blue))
-                    Toggle("同时迁移数据/缓存/日志/网页缓存/网站存储/窗口状态", isOn: $migrateIncludeData)
+                    (Text(L("确认迁移到外置盘")).font(.title3.bold()) + Text(L("「\(model.activeProfile?.name ?? "")」")).font(.system(size: 24, weight: .heavy)).foregroundColor(.blue))
+                    Toggle(L("同时迁移数据/缓存/日志/网页缓存/网站存储/窗口状态"), isOn: $migrateIncludeData)
                         .toggleStyle(.checkbox)
                     if migrateIncludeData {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("· APP 和下面逐行列出的数据一起迁到外置盘。")
-                            Text("· 一个程序一个文件夹，设置不动。")
-                            Text("· 原位置留符号链接，照常使用。")
+                            Text(L("· APP 和下面逐行列出的数据一起迁到外置盘。"))
+                            Text(L("· 一个程序一个文件夹，设置不动。"))
+                            Text(L("· 原位置留符号链接，照常使用。"))
                         }
                         .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("只迁移应用，数据、缓存、日志、网页缓存、网站存储、窗口状态留在内置盘。")
+                        Text(L("只迁移应用，数据、缓存、日志、网页缓存、网站存储、窗口状态留在内置盘。"))
                             .font(.caption).foregroundStyle(.orange)
                     }
-                    Toggle("留迁移记号（收进记号文件夹）", isOn: $model.leaveMarker)
+                    Toggle(L("留迁移记号（收进记号文件夹）"), isOn: $model.leaveMarker)
                         .toggleStyle(.checkbox)
                         .disabled(!migrateIncludeData)
                         .opacity(migrateIncludeData ? 1 : 0.45)
-                    Text(!migrateIncludeData
+                    Text(L(!migrateIncludeData
                          ? "不迁移数据时不留记号，只记在程序里。"
                          : (model.leaveMarker
                             ? "记号文件和程序记录双份，下次自动检测。"
-                            : "只记在程序里，不留记号文件。"))
+                            : "只记在程序里，不留记号文件。")))
                         .font(.caption).foregroundStyle(.secondary)
                         .opacity(migrateIncludeData ? 1 : 0.65)
                 }
@@ -2478,16 +2506,16 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
                         Image(systemName: "app.fill").foregroundStyle(.blue)
-                        Text("程序总大小").foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
+                        Text(L("程序总大小")).foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
                         Spacer()
                         Text(FS.fmtSize(appTotal)).fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(Color(red: 0.10, green: 0.25, blue: 0.45))
                     }
                     HStack(spacing: 6) {
                         Image(systemName: "folder.fill").foregroundStyle(.teal)
-                        Text("勾选数据").foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
+                        Text(L("勾选数据")).foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
                         Spacer()
-                        Text(migrateIncludeData ? FS.fmtSize(dataTotal) : "不迁移")
+                        Text(L(migrateIncludeData ? FS.fmtSize(dataTotal) : "不迁移"))
                             .fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(migrateIncludeData
                                 ? Color(red: 0.05, green: 0.40, blue: 0.38)
@@ -2496,7 +2524,7 @@ struct ContentView: View {
                     Divider().overlay(Color.blue.opacity(0.25))
                     HStack(spacing: 6) {
                         Image(systemName: "internaldrive.fill").foregroundStyle(.green)
-                        Text("本地释放").fontWeight(.medium)
+                        Text(L("本地释放")).fontWeight(.medium)
                             .foregroundStyle(Color(red: 0.15, green: 0.40, blue: 0.25))
                         Spacer()
                         Text(FS.fmtSize(releaseTotal))
@@ -2521,15 +2549,15 @@ struct ContentView: View {
                 .shadow(color: Color.blue.opacity(0.12), radius: 6, y: 2)
             }
             if model.apps.contains(where: { model.selected.contains($0.path) && $0.isAppStore }) {
-                    Text("⚠ 含 App Store 应用：更新时新版可能装回内置盘变双份。打开 Papack 会自动把新版迁回外置盘（「更新后自动迁移」开关开启时），旧版进废纸篓；连数据一起迁的，本地与外置数据完整合并成一份（同名选较新，本地不留）。")
+                    Text(L("⚠ 含 App Store 应用：更新时新版可能装回内置盘变双份。打开 Papack 会自动把新版迁回外置盘（「更新后自动迁移」开关开启时），旧版进废纸篓；连数据一起迁的，本地与外置数据完整合并成一份（同名选较新，本地不留）。"))
                     .font(.caption).foregroundStyle(.orange)
             }
             if !networkBlocked.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("⛔ 当前选的是 NAS/网络盘，以下应用本体不能迁到 NAS（数据可以单独迁，点取消后到「数据迁移」）：")
+                    Text(L("⛔ 当前选的是 NAS/网络盘，以下应用本体不能迁到 NAS（数据可以单独迁，点取消后到「数据迁移」）："))
                         .font(.caption.bold()).foregroundStyle(.red)
                     ForEach(networkBlocked, id: \.self) { msg in
-                        Text("⛔ " + msg)
+                        Text(L("⛔ " + msg))
                             .font(.caption).foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2539,7 +2567,7 @@ struct ContentView: View {
             if !risky.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(risky) { app in
-                        Text("⚠ \(app.name)：\(app.riskLevel == 2 ? "不推荐迁移" : "谨慎迁移")（\(app.riskReason)）。迁后出问题可在「已迁移应用」里还原。")
+                        Text(L("⚠ \(app.name)：\(app.riskLevel == 2 ? "不推荐迁移" : "谨慎迁移")（\(app.riskReason)）。迁后出问题可在「已迁移应用」里还原。"))
                             .font(.caption).foregroundStyle(app.riskLevel == 2 ? .red : .orange)
                     }
                 }
@@ -2554,7 +2582,7 @@ struct ContentView: View {
                                 Text(app.name).font(.body.bold())
                             }
                             HStack(spacing: 8) {
-                                Text("APP").font(.caption2.bold())
+                                Text(L("APP")).font(.caption2.bold())
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(Color.blue.opacity(0.15), in: Capsule())
                                     .foregroundStyle(.blue)
@@ -2562,9 +2590,9 @@ struct ContentView: View {
                                 Spacer()
                                 Text(FS.fmtSize(app.size)).monospacedDigit()
                             }
-                            Text(FS.updateRoutePrediction(
+                            Text(L(FS.updateRoutePrediction(
                                 name: app.name, bundleID: app.bundleID,
-                                path: app.path))
+                                path: app.path)))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             if migrateIncludeData {
@@ -2574,14 +2602,14 @@ struct ContentView: View {
                                     $0.migrated && !$0.linkTarget.hasPrefix(
                                         model.extDataFolder + "/" + app.name + "/")
                                 }) {
-                                    Text("已在另一块盘的数据随应用一起合盘迁过来，不分盘。")
+                                    Text(L("已在另一块盘的数据随应用一起合盘迁过来，不分盘。"))
                                         .font(.caption).foregroundStyle(.orange)
                                 }
                                 if rows.isEmpty {
-                                    Text("本次识别到数据：无").font(.caption)
+                                    Text(L("本次识别到数据：无")).font(.caption)
                                         .foregroundStyle(.secondary)
                                 } else {
-                                    Text("本次识别到数据 \(rows.count) 项，一起迁：")
+                                    Text(L("本次识别到数据 \(rows.count) 项，一起迁："))
                                         .font(.caption.bold())
                                     ForEach(Array(rows.enumerated()),
                                             id: \.element.path) { i, d in
@@ -2589,7 +2617,7 @@ struct ContentView: View {
                                     }
                                 }
                             } else {
-                                Text("只迁 APP，数据留在本机。").font(.caption)
+                                Text(L("只迁 APP，数据留在本机。")).font(.caption)
                                     .foregroundStyle(.orange)
                             }
                         }
@@ -2605,8 +2633,8 @@ struct ContentView: View {
             .frame(minHeight: 260)
             HStack {
                 Spacer()
-                Button("取消") { showMigrateSheet = false }
-                Button("开始迁移") {
+                Button(L("取消")) { showMigrateSheet = false }
+                Button(L("开始迁移")) {
                     showMigrateSheet = false
                     model.migrateSelected(includeData: migrateIncludeData,
                                           guessedDataPaths: migrateGuessedTicks)
@@ -2639,27 +2667,27 @@ struct ContentView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("确认迁回本机").font(.title3.bold())
-                    Toggle("同时迁回数据/缓存/日志/网页缓存/网站存储/窗口状态", isOn: $restoreIncludeData)
+                    Text(L("确认迁回本机")).font(.title3.bold())
+                    Toggle(L("同时迁回数据/缓存/日志/网页缓存/网站存储/窗口状态"), isOn: $restoreIncludeData)
                         .toggleStyle(.checkbox)
                     if restoreIncludeData {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("· APP 和下面逐行列出的数据一起迁回本机。")
-                            Text("· 链接还原成真实文件夹。")
-                            Text("· 迁回成功后，外置盘上的 APP 和数据自动删除，清理干净。")
+                            Text(L("· APP 和下面逐行列出的数据一起迁回本机。"))
+                            Text(L("· 链接还原成真实文件夹。"))
+                            Text(L("· 迁回成功后，外置盘上的 APP 和数据自动删除，清理干净。"))
                         }
                         .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("只迁回应用，数据、缓存、日志、网页缓存、网站存储、窗口状态留在外置盘。")
+                        Text(L("只迁回应用，数据、缓存、日志、网页缓存、网站存储、窗口状态留在外置盘。"))
                             .font(.caption).foregroundStyle(.orange)
                     }
-                    Text("迁回后外置清理干净，什么都不留；启动台和 Dock 图标自动修复。")
+                    Text(L("迁回后外置清理干净，什么都不留；启动台和 Dock 图标自动修复。"))
                         .font(.caption).foregroundStyle(.secondary)
                     if spaceShort {
-                        Text("⚠ 本地空间不够：迁回需 \(FS.fmtSize(releaseTotal))，本机只剩 \(FS.fmtSize(freeLocal))。请清理空间后再选择迁回。")
+                        Text(L("⚠ 本地空间不够：迁回需 \(FS.fmtSize(releaseTotal))，本机只剩 \(FS.fmtSize(freeLocal))。请清理空间后再选择迁回。"))
                             .font(.caption.bold()).foregroundStyle(.red)
                     } else if freeLocal > 0 {
-                        Text("本机剩余 \(FS.fmtSize(freeLocal))，空间够。")
+                        Text(L("本机剩余 \(FS.fmtSize(freeLocal))，空间够。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -2667,16 +2695,16 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
                         Image(systemName: "app.fill").foregroundStyle(.blue)
-                        Text("程序总大小").foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
+                        Text(L("程序总大小")).foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
                         Spacer()
                         Text(FS.fmtSize(appTotal)).fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(Color(red: 0.10, green: 0.25, blue: 0.45))
                     }
                     HStack(spacing: 6) {
                         Image(systemName: "folder.fill").foregroundStyle(.teal)
-                        Text("全部数据").foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
+                        Text(L("全部数据")).foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
                         Spacer()
-                        Text(restoreIncludeData ? FS.fmtSize(dataTotal) : "不迁回")
+                        Text(L(restoreIncludeData ? FS.fmtSize(dataTotal) : "不迁回"))
                             .fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(restoreIncludeData
                                 ? Color(red: 0.05, green: 0.40, blue: 0.38)
@@ -2685,7 +2713,7 @@ struct ContentView: View {
                     Divider().overlay(Color.blue.opacity(0.25))
                     HStack(spacing: 6) {
                         Image(systemName: "externaldrive.fill").foregroundStyle(.green)
-                        Text("外置释放").fontWeight(.medium)
+                        Text(L("外置释放")).fontWeight(.medium)
                             .foregroundStyle(Color(red: 0.15, green: 0.40, blue: 0.25))
                         Spacer()
                         Text(FS.fmtSize(releaseTotal))
@@ -2718,15 +2746,15 @@ struct ContentView: View {
                                     .resizable().frame(width: 20, height: 20)
                                 Text(app.name).font(.body.bold())
                                 if !app.extDiskName.isEmpty {
-                                    badge("「\(app.extDiskName)」", .blue)
+                                    badge(L("「\(app.extDiskName)」"), .blue)
                                 }
                             }
                             HStack(spacing: 8) {
-                                Text("APP").font(.caption2.bold())
+                                Text(L("APP")).font(.caption2.bold())
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(Color.blue.opacity(0.15), in: Capsule())
                                     .foregroundStyle(.blue)
-                                Text("\(app.linkTarget) → \(app.path)")
+                                Text(L("\(app.linkTarget) → \(app.path)"))
                                     .font(.caption).lineLimit(1)
                                 Spacer()
                                 Text(FS.fmtSize(app.size)).monospacedDigit()
@@ -2734,10 +2762,10 @@ struct ContentView: View {
                             if restoreIncludeData {
                                 let data = model.migratedDataForRestore(app)
                                 if data.isEmpty {
-                                    Text("本次识别到数据：无").font(.caption)
+                                    Text(L("本次识别到数据：无")).font(.caption)
                                         .foregroundStyle(.secondary)
                                 } else {
-                                    Text("本次识别到数据 \(data.count) 项，一起迁回：")
+                                    Text(L("本次识别到数据 \(data.count) 项，一起迁回："))
                                         .font(.caption.bold())
                                     ForEach(Array(data.enumerated()),
                                             id: \.element.path) { i, d in
@@ -2745,7 +2773,7 @@ struct ContentView: View {
                                     }
                                 }
                             } else {
-                                Text("只迁回 APP，数据留在外置盘。").font(.caption)
+                                Text(L("只迁回 APP，数据留在外置盘。")).font(.caption)
                                     .foregroundStyle(.orange)
                             }
                         }
@@ -2761,8 +2789,8 @@ struct ContentView: View {
             .frame(minHeight: 260)
             HStack {
                 Spacer()
-                Button("取消") { showRestoreSheet = false }
-                Button("开始迁回") {
+                Button(L("取消")) { showRestoreSheet = false }
+                Button(L("开始迁回")) {
                     showRestoreSheet = false
                     model.restoreSelected(includeData: restoreIncludeData)
                 }
@@ -2800,14 +2828,14 @@ struct ContentView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("删除应用（移入废纸篓，可恢复）").font(.title3.bold())
-                    Toggle("同时删除配对数据/缓存/日志/网页缓存/网站存储/窗口状态", isOn: $deleteAlsoData)
+                    Text(L("删除应用（移入废纸篓，可恢复）")).font(.title3.bold())
+                    Toggle(L("同时删除配对数据/缓存/日志/网页缓存/网站存储/窗口状态"), isOn: $deleteAlsoData)
                         .toggleStyle(.checkbox)
                     if deleteAlsoData {
-                        Text("下面数据默认全选；取消勾选的保留不动，只删勾选的（已勾选 \(tickedDataCount)/\(allDataPaths.count) 项）。可清=缓存/日志/更新包；谨慎=可能掉登录；慎删=含历史/书签/扩展/聊天/文件；不明=没识别出来。")
+                        Text(L("下面数据默认全选；取消勾选的保留不动，只删勾选的（已勾选 \(tickedDataCount)/\(allDataPaths.count) 项）。可清=缓存/日志/更新包；谨慎=可能掉登录；慎删=含历史/书签/扩展/聊天/文件；不明=没识别出来。"))
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("只删除应用，数据保留不动。")
+                        Text(L("只删除应用，数据保留不动。"))
                             .font(.caption).foregroundStyle(.orange)
                     }
                 }
@@ -2815,16 +2843,16 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
                         Image(systemName: "app.fill").foregroundStyle(.blue)
-                        Text("程序总大小").foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
+                        Text(L("程序总大小")).foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
                         Spacer()
                         Text(FS.fmtSize(appTotal)).fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(Color(red: 0.10, green: 0.25, blue: 0.45))
                     }
                     HStack(spacing: 6) {
                         Image(systemName: "folder.fill").foregroundStyle(.teal)
-                        Text("全部数据").foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
+                        Text(L("全部数据")).foregroundStyle(Color(red: 0.25, green: 0.35, blue: 0.45))
                         Spacer()
-                        Text(deleteAlsoData ? FS.fmtSize(dataTotal) : "不删除")
+                        Text(L(deleteAlsoData ? FS.fmtSize(dataTotal) : "不删除"))
                             .fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(deleteAlsoData
                                 ? Color(red: 0.05, green: 0.40, blue: 0.38)
@@ -2833,7 +2861,7 @@ struct ContentView: View {
                     Divider().overlay(Color.blue.opacity(0.25))
                     HStack(spacing: 6) {
                         Image(systemName: "internaldrive.fill").foregroundStyle(.green)
-                        Text("本地释放").fontWeight(.medium)
+                        Text(L("本地释放")).fontWeight(.medium)
                             .foregroundStyle(Color(red: 0.15, green: 0.40, blue: 0.25))
                         Spacer()
                         Text(FS.fmtSize(releaseTotal))
@@ -2860,9 +2888,9 @@ struct ContentView: View {
             if deleteAlsoData && !allDataPaths.isEmpty {
                 HStack(spacing: 8) {
                     selectAllBox(paths: allDataPaths, selection: $deleteAppDataTicks)
-                    Text("数据全选").font(.callout)
+                    Text(L("数据全选")).font(.callout)
                     Spacer()
-                    Text("已勾选 \(tickedDataCount)/\(allDataPaths.count) 项")
+                    Text(L("已勾选 \(tickedDataCount)/\(allDataPaths.count) 项"))
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -2873,11 +2901,11 @@ struct ContentView: View {
                             HStack(spacing: 6) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.migrated && !app.linkTarget.isEmpty ? app.linkTarget : app.path))
                                     .resizable().frame(width: 20, height: 20)
-                                Text(app.name + (app.migrated ? "（已迁移）" : ""))
+                                Text(L(app.name + (app.migrated ? "（已迁移）" : "")))
                                     .font(.body.bold())
                             }
                             HStack {
-                                Text(app.migrated ? "\(app.path) → \(app.linkTarget)" : app.path)
+                                Text(L(app.migrated ? "\(app.path) → \(app.linkTarget)" : app.path))
                                     .font(.caption).lineLimit(1)
                                 Spacer()
                                 Text(FS.fmtSize(app.size)).monospacedDigit()
@@ -2893,7 +2921,7 @@ struct ContentView: View {
                                         }), plain: true)
                                 }
                                 if pair.confirmed.isEmpty && pair.guessed.isEmpty {
-                                    Text("无配对数据").font(.caption).foregroundStyle(.secondary)
+                                    Text(L("无配对数据")).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -2909,8 +2937,8 @@ struct ContentView: View {
             .frame(minHeight: 260)
             HStack {
                 Spacer()
-                Button("取消") { showDeleteAppSheet = false }
-                Button("继续删除…", role: .destructive) {
+                Button(L("取消")) { showDeleteAppSheet = false }
+                Button(L("继续删除…"), role: .destructive) {
                     showDeleteAppSheet = false
                     confirmDeleteAppsFinal = true
                 }
@@ -2925,14 +2953,14 @@ struct ContentView: View {
         let targets = deleteDataCandidates
         let ticked = targets.filter { deleteDataTicks.contains($0.path) }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("删除数据（移入废纸篓，可恢复）").font(.title3.bold())
-            Text("每项标明类别和删除建议：可清=缓存/日志/更新包，删后重新生成；谨慎=可能掉登录；慎删=含历史/书签/扩展/聊天/文件等用户数据；不明=内容没识别出来。默认全选；取消勾选的保留不动，只删勾选的。已迁移的删外置数据本体加原位置链接。")
+            Text(L("删除数据（移入废纸篓，可恢复）")).font(.title3.bold())
+            Text(L("每项标明类别和删除建议：可清=缓存/日志/更新包，删后重新生成；谨慎=可能掉登录；慎删=含历史/书签/扩展/聊天/文件等用户数据；不明=内容没识别出来。默认全选；取消勾选的保留不动，只删勾选的。已迁移的删外置数据本体加原位置链接。"))
                 .font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 selectAllBox(paths: targets.map(\.path), selection: $deleteDataTicks)
-                Text("全选").font(.callout)
+                Text(L("全选")).font(.callout)
                 Spacer()
-                Text("已勾选 \(ticked.count)/\(targets.count) 项")
+                Text(L("已勾选 \(ticked.count)/\(targets.count) 项"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             List {
@@ -2947,13 +2975,13 @@ struct ContentView: View {
             }
             .frame(minHeight: 260)
             HStack {
-                Text("将删除 \(ticked.count) 项 · \(FS.fmtSize(ticked.reduce(0) { $0 + max($1.size, 0) }))"
+                Text(L("将删除 \(ticked.count) 项 · \(FS.fmtSize(ticked.reduce(0) { $0 + max($1.size, 0) }))"
                      + (ticked.count < targets.count
-                        ? "（保留 \(targets.count - ticked.count) 项不动）" : ""))
+                        ? "（保留 \(targets.count - ticked.count) 项不动）" : "")))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("取消") { showDeleteDataSheet = false }
-                Button("继续删除…", role: .destructive) {
+                Button(L("取消")) { showDeleteDataSheet = false }
+                Button(L("继续删除…"), role: .destructive) {
                     showDeleteDataSheet = false
                     confirmDeleteDataFinal = true
                 }
@@ -2970,8 +2998,8 @@ struct ContentView: View {
             Image(systemName: "externaldrive.fill.badge.plus")
                 .font(.title2).foregroundStyle(.blue)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Papack").font(.title2.bold())
-                Text("把应用和数据搬到外置硬盘，原位置留符号链接，照常使用。")
+                Text(L("Papack")).font(.title2.bold())
+                Text(L("把应用和数据搬到外置硬盘，原位置留符号链接，照常使用。"))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
@@ -2980,22 +3008,22 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "info.circle")
             }
-            .help("记号文件说明")
+            .help(L("记号文件说明"))
         }
-        .alert("记号文件 .papack-markers", isPresented: $showMarkerInfo) {
-            Button("知道了", role: .cancel) {}
+        .alert(Text(verbatim: L("记号文件 .papack-markers")), isPresented: $showMarkerInfo) {
+            Button(L("知道了"), role: .cancel) {}
         } message: {
-            Text("勾选「留迁移记号」时，记号文件统一收进记号文件夹，不散摆：应用记号在你选择的外置应用文件夹的 .papack-markers 里，数据记号在你选择的外置数据文件夹的 .papack-markers 里。不勾选则只记在程序里，不留记号。里面是明文 JSON，记录 Bundle ID、应用名、原路径和外置路径，用途是重装应用后还能认出已迁移的应用/数据、准确配对。无可执行代码，可安全删除；删了也能靠符号链接和迁移记录识别。")
+            Text(L("勾选「留迁移记号」时，记号文件统一收进记号文件夹，不散摆：应用记号在你选择的外置应用文件夹的 .papack-markers 里，数据记号在你选择的外置数据文件夹的 .papack-markers 里。不勾选则只记在程序里，不留记号。里面是明文 JSON，记录 Bundle ID、应用名、原路径和外置路径，用途是重装应用后还能认出已迁移的应用/数据、准确配对。无可执行代码，可安全删除；删了也能靠符号链接和迁移记录识别。"))
         }
     }
 
     var configRows: some View {
         VStack(spacing: 6) {
-            Text("当前外置盘：\(model.activeProfile?.name ?? "未设置")")
+            Text(L("当前外置盘：\(model.activeProfile?.name ?? "未设置")"))
                 .font(.headline)
-            Text("应用文件夹 \(model.extAppFolder)")
+            Text(L("应用文件夹 \(model.extAppFolder)"))
                 .font(.caption).foregroundStyle(.secondary)
-            Text("数据文件夹 \(model.extDataFolder)")
+            Text(L("数据文件夹 \(model.extDataFolder)"))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(10)
@@ -3004,9 +3032,9 @@ struct ContentView: View {
 
     func folderRow(label: String, value: Binding<String>) -> some View {
         HStack {
-            Text(label).frame(width: 110, alignment: .trailing)
-            TextField(label, text: value).textFieldStyle(.roundedBorder)
-            Button("选择…") {
+            Text(L(label)).frame(width: 110, alignment: .trailing)
+            TextField(L(label), text: value).textFieldStyle(.roundedBorder)
+            Button(L("选择…")) {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = true
                 panel.canChooseFiles = false
@@ -3018,7 +3046,7 @@ struct ContentView: View {
             }
             Image(systemName: FS.exists(value.wrappedValue) ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(FS.exists(value.wrappedValue) ? .green : .orange)
-                .help(FS.exists(value.wrappedValue) ? "文件夹存在" : "文件夹不存在（盘没挂载？迁移时会自动创建）")
+                .help(L(FS.exists(value.wrappedValue) ? "文件夹存在" : "文件夹不存在（盘没挂载？迁移时会自动创建）"))
         }
     }
 
@@ -3062,14 +3090,14 @@ struct ContentView: View {
             if chosen == paths.count { selection.wrappedValue.subtract(paths) }
             else { selection.wrappedValue.formUnion(paths) }
         }
-        .help(chosen == paths.count && !paths.isEmpty ? "取消全选" : "全选")
+        .help(L(chosen == paths.count && !paths.isEmpty ? "取消全选" : "全选"))
     }
 
     func appList(items: [AppItem], selection: Binding<Set<String>>, migrated: Bool) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 selectAllBox(paths: items.map(\.path), selection: selection)
-                Text("共 \(items.count) 个，已选 \(items.filter { selection.wrappedValue.contains($0.path) }.count) 个")
+                Text(L("共 \(items.count) 个，已选 \(items.filter { selection.wrappedValue.contains($0.path) }.count) 个"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if !migrated { sortPicker }
@@ -3077,7 +3105,7 @@ struct ContentView: View {
             .padding(.horizontal, 8)
         List {
             if items.isEmpty {
-                Text(migrated ? "还没有已迁移的应用。" : "没有可迁移的应用。")
+                Text(L(migrated ? "还没有已迁移的应用。" : "没有可迁移的应用。"))
                     .foregroundStyle(.secondary)
             }
             ForEach(items) { app in
@@ -3092,20 +3120,20 @@ struct ContentView: View {
                         .resizable().frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(app.name).font(.body).lineLimit(1)
-                        Text(migrated
+                        Text(L(migrated
                              ? (app.extDiskName.isEmpty ? "→ \(app.linkTarget)"
                                 : "「\(app.extDiskName)」→ \(app.linkTarget)")
-                             : (app.bundleID.isEmpty ? app.path : app.bundleID))
+                             : (app.bundleID.isEmpty ? app.path : app.bundleID)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                     HStack(spacing: 4) {
-                        if app.riskLevel == 2 { badge("不推荐迁移", .red) }
-                        else if app.riskLevel == 1 { badge("谨慎迁移", .orange) }
-                        if app.isAppStore { badge("App Store", .blue) }
+                        if app.riskLevel == 2 { badge(L("不推荐迁移"), .red) }
+                        else if app.riskLevel == 1 { badge(L("谨慎迁移"), .orange) }
+                        if app.isAppStore { badge(L("App Store"), .blue) }
                     }
                     .frame(width: 150, alignment: .trailing)
-                    Text(app.version.isEmpty ? "" : "v\(app.version)")
+                    Text(L(app.version.isEmpty ? "" : "v\(app.version)"))
                         .font(.caption2).foregroundStyle(.secondary)
                         .lineLimit(1)
                         .frame(width: 66, alignment: .trailing)
@@ -3165,11 +3193,11 @@ struct ContentView: View {
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(d.appName == d.name ? d.appName : "\(d.appName) · \(d.name)")
+                Text(L(d.appName == d.name ? d.appName : "\(d.appName) · \(d.name)"))
                     .lineLimit(1)
-                Text(d.migrated
+                Text(L(d.migrated
                      ? "\(d.kind) \(migratedLocationText(d.linkTarget))"
-                     : "\(d.kind)\(d.bundleID.isEmpty ? "" : " · \(d.bundleID)") · \(d.matchReason)")
+                     : "\(d.kind)\(d.bundleID.isEmpty ? "" : " · \(d.bundleID)") · \(d.matchReason)"))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -3190,16 +3218,16 @@ struct ContentView: View {
             else { selection.wrappedValue.insert(d.path) }
         }
         .contextMenu {
-            Button("在访达打开数据文件夹") {
+            Button(L("在访达打开数据文件夹")) {
                 NSWorkspace.shared.open(URL(fileURLWithPath:
                     d.migrated && !d.linkTarget.isEmpty ? d.linkTarget : d.path))
             }
-            Button("在访达显示原位置") {
+            Button(L("在访达显示原位置")) {
                 NSWorkspace.shared.activateFileViewerSelecting(
                     [URL(fileURLWithPath: d.path)])
             }
         }
-        .help("双击在访达打开数据文件夹")
+        .help(L("双击在访达打开数据文件夹"))
     }
 
     /// One program row on the 数据迁移 page. Checkbox/tap toggles the
@@ -3237,39 +3265,39 @@ struct ContentView: View {
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(g.title).lineLimit(1)
-                Text(g.breakdown)
+                Text(L(g.title)).lineLimit(1)
+                Text(L(g.breakdown))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if (g.items.contains(where: \.isOrphan)
                     || g.items.contains(where: \.isSuspectedOrphan)), g.mtime > 0 {
-                    Text("最后变动 \(Date(timeIntervalSince1970: g.mtime).formatted(.dateTime.year().month().day()))（\(Int((Date().timeIntervalSince1970 - g.mtime) / 86400))天未变动）")
+                    Text(L("最后变动 \(Date(timeIntervalSince1970: g.mtime).formatted(.dateTime.year().month().day()))（\(Int((Date().timeIntervalSince1970 - g.mtime) / 86400))天未变动）"))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 // 已迁移数据行显示当前路径，像已迁移应用一样：
                 // 「盘名」→ 外置路径（一个程序一个文件夹，分盘时
                 // 每个位置一行，一眼看出在哪块盘）。
                 ForEach(migratedGroupLocations(g), id: \.self) { loc in
-                    Text(loc)
+                    Text(L(loc))
                         .font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer()
             if g.items.allSatisfy({ $0.confidence == "confirmed" }) {
-                badge("确证", .green).frame(width: 46, alignment: .center)
+                badge(L("确证"), .green).frame(width: 46, alignment: .center)
             } else if g.items.contains(where: { $0.confidence == "unknown" }) {
-                badge("未知", .gray).frame(width: 46, alignment: .center)
+                badge(L("未知"), .gray).frame(width: 46, alignment: .center)
             } else {
-                badge("推测", .orange).frame(width: 46, alignment: .center)
+                badge(L("推测"), .orange).frame(width: 46, alignment: .center)
             }
             if g.items.contains(where: \.isOrphan) {
-                badge("孤儿数据·本体已删", .red).frame(width: 124, alignment: .center)
+                badge(L("孤儿数据·本体已删"), .red).frame(width: 124, alignment: .center)
             } else if g.items.contains(where: \.isSuspectedOrphan) {
-                badge("疑似孤儿", .orange).frame(width: 124, alignment: .center)
+                badge(L("疑似孤儿"), .orange).frame(width: 124, alignment: .center)
             } else if g.items.contains(where: \.isSystem) {
-                badge("系统", .gray).frame(width: 124, alignment: .center)
+                badge(L("系统"), .gray).frame(width: 124, alignment: .center)
             } else if g.items.contains(where: \.migrated) {
-                badge("已迁移", .blue).frame(width: 124, alignment: .center)
+                badge(L("已迁移"), .blue).frame(width: 124, alignment: .center)
             } else {
                 Color.clear.frame(width: 124, height: 1)
             }
@@ -3286,13 +3314,13 @@ struct ContentView: View {
         .onTapGesture { toggle() }
         .contextMenu {
             ForEach(g.items) { d in
-                Button("在访达打开\(Model.kindLabel(d.kind))：\(d.name)") {
+                Button(L("在访达打开\(Model.kindLabel(d.kind))：\(d.name)")) {
                     NSWorkspace.shared.open(URL(fileURLWithPath:
                         d.migrated && !d.linkTarget.isEmpty ? d.linkTarget : d.path))
                 }
             }
         }
-        .help("整组选择：数据/缓存/日志/网页缓存/网站存储/窗口状态一起迁移，不可单选。双击在访达打开")
+        .help(L("整组选择：数据/缓存/日志/网页缓存/网站存储/窗口状态一起迁移，不可单选。双击在访达打开"))
     }
 
     /// Distinct current locations of a group's migrated items:
@@ -3314,11 +3342,11 @@ struct ContentView: View {
         let groups = groupData(sortedData)
         let migratedGroups = groupData(migratedDataItems)
         return VStack(spacing: 6) {
-            TextField("搜索应用或数据文件夹…", text: $dataSearch)
+            TextField(L("搜索应用或数据文件夹…"), text: $dataSearch)
                 .textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
                 selectAllBox(paths: sortedData.map(\.path), selection: $model.selectedData)
-                Text("当前分类 \(groups.count) 个程序，已选 \(groups.filter { g in g.items.allSatisfy { model.selectedData.contains($0.path) } }.count) 个程序（数据/缓存/日志/网页缓存/网站存储/窗口状态整组）")
+                Text(L("当前分类 \(groups.count) 个程序，已选 \(groups.filter { g in g.items.allSatisfy { model.selectedData.contains($0.path) } }.count) 个程序（数据/缓存/日志/网页缓存/网站存储/窗口状态整组）"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 sortPicker
@@ -3326,8 +3354,8 @@ struct ContentView: View {
             .padding(.horizontal, 8)
             List {
                 if groups.isEmpty {
-                    Text(model.loading ? "正在加载…" : model.dataItems.isEmpty ? "没有找到数据文件夹。"
-                         : "当前分类下没有数据。")
+                    Text(L(model.loading ? "正在加载…" : model.dataItems.isEmpty ? "没有找到数据文件夹。"
+                         : "当前分类下没有数据。"))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(groups) { g in
@@ -3342,13 +3370,13 @@ struct ContentView: View {
                         HStack(spacing: 6) {
                             Image(systemName: showMigratedData ? "chevron.down" : "chevron.right")
                                 .font(.caption.bold())
-                            Text("已迁移数据（\(migratedGroups.count) 个程序）").font(.headline)
+                            Text(L("已迁移数据（\(migratedGroups.count) 个程序）")).font(.headline)
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Spacer()
-                    Text("选中后点「数据迁回本机」整组迁回（数据/缓存/日志/网页缓存/网站存储/窗口状态）")
+                    Text(L("选中后点「数据迁回本机」整组迁回（数据/缓存/日志/网页缓存/网站存储/窗口状态）"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if showMigratedData {
@@ -3356,7 +3384,7 @@ struct ContentView: View {
                         HStack(spacing: 8) {
                             selectAllBox(paths: migratedDataItems.map(\.path),
                                          selection: $model.selectedMigratedData)
-                            Text("共 \(migratedGroups.count) 个程序，已选 \(migratedGroups.filter { g in g.items.allSatisfy { model.selectedMigratedData.contains($0.path) } }.count) 个程序")
+                            Text(L("共 \(migratedGroups.count) 个程序，已选 \(migratedGroups.filter { g in g.items.allSatisfy { model.selectedMigratedData.contains($0.path) } }.count) 个程序"))
                                 .font(.caption).foregroundStyle(.secondary)
                             Spacer()
                         }
@@ -3379,11 +3407,11 @@ struct ContentView: View {
 
     func updateStatusBadge(_ status: String) -> some View {
         switch status {
-        case "running": return badge("运行中，未处理", .orange)
-        case "olderInternal": return badge("内置是旧版", .orange)
-        case "failed": return badge("处理失败", .red)
-        case "manualDuplicate": return badge("双份待确认", .orange)
-        default: return badge("待迁移", .red)
+        case "running": return badge(L("运行中，未处理"), .orange)
+        case "olderInternal": return badge(L("内置是旧版"), .orange)
+        case "failed": return badge(L("处理失败"), .red)
+        case "manualDuplicate": return badge(L("双份待确认"), .orange)
+        default: return badge(L("待迁移"), .red)
         }
     }
 
@@ -3455,28 +3483,28 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Image(systemName: "wrench.and.screwdriver")
                     .font(.title3).foregroundStyle(.blue)
-                Text("一键修复").font(.title3.bold())
+                Text(L("一键修复")).font(.title3.bold())
             }
-            Text("检查所有已迁移应用和数据，确证有问题才修：")
+            Text(L("检查所有已迁移应用和数据，确证有问题才修："))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 9) {
-                Label("链接断了、被删、指向旧位置：重建链接，图标指回外置本体", systemImage: "link")
-                Label("启动台里没有图标：补启动台入口；Dock 已有图标指向失效才修，不擅自添加", systemImage: "square.grid.3x3")
-                Label("已删除应用的损坏图标：清 Dock 失效图标与启动台/Spotlight 空白登记，安装/恢复临时包移入废纸篓（废纸篓文件不动）", systemImage: "trash.slash")
-                Label("你选择的外置应用文件夹里的应用（如手动拷过去的）：识别并纳入已迁移管理", systemImage: "externaldrive")
-                Label("散放的旧记号文件：收进记号文件夹（应用记号在外置应用文件夹里的 .papack-markers，数据记号在外置数据文件夹里的 .papack-markers）", systemImage: "tag")
-                Label("更新后装回内置盘的双份：按「更新后自动迁移」设置处理", systemImage: "arrow.2.circlepath")
-                Label("严格按迁移范围：只迁应用的绝不动它的数据；应用+数据一起迁的，数据被拉回内置盘会自动迁回外置盘", systemImage: "scope")
+                Label(L("链接断了、被删、指向旧位置：重建链接，图标指回外置本体"), systemImage: "link")
+                Label(L("启动台里没有图标：补启动台入口；Dock 已有图标指向失效才修，不擅自添加"), systemImage: "square.grid.3x3")
+                Label(L("已删除应用的损坏图标：清 Dock 失效图标与启动台/Spotlight 空白登记，安装/恢复临时包移入废纸篓（废纸篓文件不动）"), systemImage: "trash.slash")
+                Label(L("你选择的外置应用文件夹里的应用（如手动拷过去的）：识别并纳入已迁移管理"), systemImage: "externaldrive")
+                Label(L("散放的旧记号文件：收进记号文件夹（应用记号在外置应用文件夹里的 .papack-markers，数据记号在外置数据文件夹里的 .papack-markers）"), systemImage: "tag")
+                Label(L("更新后装回内置盘的双份：按「更新后自动迁移」设置处理"), systemImage: "arrow.2.circlepath")
+                Label(L("严格按迁移范围：只迁应用的绝不动它的数据；应用+数据一起迁的，数据被拉回内置盘会自动迁回外置盘"), systemImage: "scope")
             }
             .font(.callout)
-            Text("盘没接上时只提示、不乱修；两边都有数据时完整合并成一份迁回外置盘（独有的都保留，同名选较新的，本地不留）；运行中的应用绝不擅自关闭。没问题时只报「一切正常」，不会重复刷登记。")
+            Text(L("盘没接上时只提示、不乱修；两边都有数据时完整合并成一份迁回外置盘（独有的都保留，同名选较新的，本地不留）；运行中的应用绝不擅自关闭。没问题时只报「一切正常」，不会重复刷登记。"))
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("取消") { showRepairIntro = false }
+                Button(L("取消")) { showRepairIntro = false }
                     .keyboardShortcut(.cancelAction)
-                Button("开始修复") {
+                Button(L("开始修复")) {
                     showRepairIntro = false
                     model.oneClickRepair(auto: false, reason: "手动一键修复")
                 }
@@ -3493,16 +3521,16 @@ struct ContentView: View {
     /// 一键修复走 repairResult，按应用分组显示图标+名称+修复内容。
     var updateNoticeSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(model.repairResult != nil ? model.repairResultTitle
+            Text(L(model.repairResult != nil ? model.repairResultTitle
                  : (model.updateNotice ?? "").contains("完全磁盘访问")
-                    ? "需要完全磁盘访问" : "处理结果")
+                    ? "需要完全磁盘访问" : "处理结果"))
                 .font(.title3.bold())
             if (model.updateNotice ?? "").contains("正在运行")
                 || (model.updateNotice ?? "").contains("关闭应用重试") {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.title2)
-                    Text("程序正在运行，请关闭后重试")
+                    Text(L("程序正在运行，请关闭后重试"))
                         .font(.title2.bold())
                 }
                 .foregroundStyle(.red)
@@ -3521,18 +3549,18 @@ struct ContentView: View {
                                         Image(systemName: "wrench.and.screwdriver")
                                             .frame(width: 22, height: 22)
                                             .foregroundStyle(.secondary)
-                                        Text("其他").font(.body.bold())
+                                        Text(L("其他")).font(.body.bold())
                                     } else {
                                         Image(nsImage: NSWorkspace.shared
                                             .icon(forFile: group.iconPath))
                                             .resizable().frame(width: 22, height: 22)
-                                        Text(group.name).font(.body.bold())
+                                        Text(L(group.name)).font(.body.bold())
                                     }
                                 }
                                 ForEach(group.rows) { row in
                                     HStack(alignment: .firstTextBaseline,
                                            spacing: 10) {
-                                        Text(row.text)
+                                        Text(L(row.text))
                                             .fixedSize(horizontal: false,
                                                        vertical: true)
                                         Spacer(minLength: 16)
@@ -3551,7 +3579,7 @@ struct ContentView: View {
                     ForEach(Array(noticeItems(model.updateNotice ?? "").enumerated()),
                             id: \.offset) { _, item in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(item.text)
+                            Text(L(item.text))
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 16)
                             noticeStatusIcon(item.status)
@@ -3561,12 +3589,12 @@ struct ContentView: View {
             }
             HStack {
                 if (model.updateNotice ?? "").contains("完全磁盘访问") {
-                    Button("打开系统设置") {
+                    Button(L("打开系统设置")) {
                         FS.openFullDiskAccessSettings()
                     }
                 }
                 Spacer()
-                Button("知道了") {
+                Button(L("知道了")) {
                     model.updateNotice = nil
                     model.repairResult = nil
                 }
@@ -3581,10 +3609,10 @@ struct ContentView: View {
     var updateList: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Toggle("更新后自动迁移（默认勾选）", isOn: $model.autoFixUpdates)
+                Toggle(L("更新后自动迁移（默认勾选）"), isOn: $model.autoFixUpdates)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 13, weight: .medium))
-                    .help("默认勾选：已迁移应用更新后装回内置盘变双份时，打开 Papack 自动把新版迁回它原来那块外置盘并恢复链接，旧版进废纸篓。数据按原来的迁移选择处理：之前应用+数据一起迁的，本地数据与外置数据完整合并成一份（独有的都保留，同名文件选较新的，本地不留），合并后数据全在外置盘；之前只迁应用的，数据不碰。不勾选则只提示不处理，在这里手动迁移。运行中的应用只提醒，绝不擅自关闭。")
+                    .help(L("默认勾选：已迁移应用更新后装回内置盘变双份时，打开 Papack 自动把新版迁回它原来那块外置盘并恢复链接，旧版进废纸篓。数据按原来的迁移选择处理：之前应用+数据一起迁的，本地数据与外置数据完整合并成一份（独有的都保留，同名文件选较新的，本地不留），合并后数据全在外置盘；之前只迁应用的，数据不碰。不勾选则只提示不处理，在这里手动迁移。运行中的应用只提醒，绝不擅自关闭。"))
                     .onChange(of: model.autoFixUpdates) { _, on in
                         if on { model.autoUpdateCheckArmed = true; model.refresh() }
                     }
@@ -3597,16 +3625,16 @@ struct ContentView: View {
                 Image(systemName: model.autoFixUpdates
                       ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                     .foregroundStyle(model.autoFixUpdates ? .green : .orange)
-                Text(model.autoFixUpdates
+                Text(L(model.autoFixUpdates
                      ? "「更新后自动迁移」已勾选（默认）：打开 Papack 自动处理双份，本地与外置数据合并成一份迁回外置盘，处理完记入「迁移记录」。运行中的应用只提醒，绝不擅自关闭。"
-                     : "「更新后自动迁移」未勾选：只提示不处理。点每行「立即迁移」手动处理，或勾选自动迁移。")
+                     : "「更新后自动迁移」未勾选：只提示不处理。点每行「立即迁移」手动处理，或勾选自动迁移。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
             }
             List {
-                Section("待处理（\(model.pendingUpdates.count)）") {
+                Section(L("待处理（\(model.pendingUpdates.count)）")) {
                     if model.pendingUpdates.isEmpty {
-                        Text("没有待处理的更新双份。已迁移应用更新后若装回内置盘，会出现在这里。")
+                        Text(L("没有待处理的更新双份。已迁移应用更新后若装回内置盘，会出现在这里。"))
                             .foregroundStyle(.secondary)
                     }
                     ForEach(model.pendingUpdates) { item in
@@ -3618,21 +3646,21 @@ struct ContentView: View {
                                     Text(item.name).font(.body.bold())
                                     updateStatusBadge(item.status)
                                 }
-                                Text("内置盘 v\(item.internalVersion)  ·  外置盘 v\(item.externalVersion)")
+                                Text(L("内置盘 v\(item.internalVersion)  ·  外置盘 v\(item.externalVersion)"))
                                     .font(.callout).monospacedDigit()
-                                Text("\(item.sourcePath)  ⇄  \(item.targetPath)")
+                                Text(L("\(item.sourcePath)  ⇄  \(item.targetPath)"))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                Text(item.detail)
+                                Text(L(item.detail))
                                     .font(.caption).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer()
                             if item.isRunning {
-                                Button("运行中，先退出") {}
+                                Button(L("运行中，先退出")) {}
                                     .disabled(true)
-                                    .help("应用正在运行，Papack 不会擅自关闭它。退出后点「立即迁移」。")
+                                    .help(L("应用正在运行，Papack 不会擅自关闭它。退出后点「立即迁移」。"))
                             } else {
-                                Button(item.status == "olderInternal" ? "删内置旧版…" : (item.status == "manualDuplicate" ? "处理双份…" : "立即迁移…")) {
+                                Button(L(item.status == "olderInternal" ? "删内置旧版…" : (item.status == "manualDuplicate" ? "处理双份…" : "立即迁移…"))) {
                                     updateToMigrate = item
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -3680,7 +3708,7 @@ struct ContentView: View {
             .sorted { $0.date > $1.date }
     }
     func recordBadge(_ text: String, _ color: Color) -> some View {
-        Text(text)
+        Text(L(text))
             .font(.caption.bold())
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(color.opacity(0.15), in: Capsule())
@@ -3716,7 +3744,7 @@ struct ContentView: View {
         } label: {
             Image(systemName: "folder")
         }
-        .help("在访达打开所在文件夹：\(path)")
+        .help(L("在访达打开所在文件夹：\(path)"))
     }
 
     /// 迁移记录 rows: fixed line order, one fact per line —
@@ -3725,13 +3753,13 @@ struct ContentView: View {
     var recordsList: some View {
         List {
             if mergedRecordRows.isEmpty {
-                Text("还没有迁移记录。").foregroundStyle(.secondary)
+                Text(L("还没有迁移记录。")).foregroundStyle(.secondary)
             }
             ForEach(mergedRecordRows) { row in
                 switch row {
                 case .migration(let r):
                     HStack(alignment: .top, spacing: 10) {
-                        recordBadge(r.kind, r.kind == "应用" ? .blue : .orange)
+                        recordBadge(L(r.kind), r.kind == "应用" ? .blue : .orange)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 8) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile:
@@ -3739,24 +3767,24 @@ struct ContentView: View {
                                                    sourcePath: r.sourcePath,
                                                    targetPath: r.targetPath)))
                                     .resizable().frame(width: 22, height: 22)
-                                Text(r.name).font(.body.bold())
-                                badge("迁到外置", .blue)
+                                Text(L(r.name)).font(.body.bold())
+                                badge(L("迁到外置"), .blue)
                                 Spacer(minLength: 12)
                                 if r.size > 0 { sizeText(r.size) }
                                 noticeStatusIcon(0)
                             }
-                            Text("原位置：\(r.sourcePath)")
+                            Text(L("原位置：\(r.sourcePath)"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle)
-                            Text("外置位置：\(r.targetPath)")
+                            Text(L("外置位置：\(r.targetPath)"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle)
                             HStack(spacing: 6) {
                                 Text(Date(timeIntervalSince1970: r.date),
                                      format: .dateTime.year().month().day().hour().minute())
                                 if !r.bundleID.isEmpty {
-                                    Text("·").foregroundStyle(.secondary)
-                                    Text(r.bundleID)
+                                    Text(L("·")).foregroundStyle(.secondary)
+                                    Text(L(r.bundleID))
                                 }
                             }
                             .font(.caption2).foregroundStyle(.secondary)
@@ -3765,13 +3793,13 @@ struct ContentView: View {
                         Button(role: .destructive) { recordToDelete = r } label: {
                             Image(systemName: "trash")
                         }
-                        .help("只删记录，不动文件；记号文件还在，仍可识别")
+                        .help(L("只删记录，不动文件；记号文件还在，仍可识别"))
                         .disabled(model.operationBusy)
                     }
                     .padding(.vertical, 3)
                 case .update(let e):
                     HStack(alignment: .top, spacing: 10) {
-                        recordBadge("更新", .green)
+                        recordBadge(L("更新"), .green)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 8) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile:
@@ -3779,19 +3807,19 @@ struct ContentView: View {
                                                    sourcePath: "/Applications/" + e.name + ".app",
                                                    targetPath: "")))
                                     .resizable().frame(width: 22, height: 22)
-                                Text(e.name).font(.body.bold())
-                                badge(e.status, e.status == "处理失败" ? .red : .green)
-                                if e.status != "处理失败" { badge("迁到外置", .blue) }
+                                Text(L(e.name)).font(.body.bold())
+                                badge(L(e.status), e.status == "处理失败" ? .red : .green)
+                                if e.status != "处理失败" { badge(L("迁到外置"), .blue) }
                                 Spacer(minLength: 12)
                                 noticeStatusIcon(e.status == "处理失败" ? 2 : 0)
                             }
-                            Text("内置 v\(e.internalVersion) → 外置 v\(e.externalVersion)")
+                            Text(L("内置 v\(e.internalVersion) → 外置 v\(e.externalVersion)"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .monospacedDigit()
                             ForEach(Array(noticeItems(e.detail).enumerated()),
                                     id: \.offset) { _, item in
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(item.text)
+                                    Text(L(item.text))
                                         .font(.caption).foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 12)
@@ -3803,8 +3831,8 @@ struct ContentView: View {
                                 Text(Date(timeIntervalSince1970: e.date),
                                      format: .dateTime.year().month().day().hour().minute())
                                 if !e.bundleID.isEmpty {
-                                    Text("·").foregroundStyle(.secondary)
-                                    Text(e.bundleID)
+                                    Text(L("·")).foregroundStyle(.secondary)
+                                    Text(L(e.bundleID))
                                 }
                             }
                             .font(.caption2).foregroundStyle(.secondary)
@@ -3816,13 +3844,13 @@ struct ContentView: View {
                         Button(role: .destructive) { updateRecordToDelete = e } label: {
                             Image(systemName: "trash")
                         }
-                        .help("只删这条更新处理记录，不动文件")
+                        .help(L("只删这条更新处理记录，不动文件"))
                         .disabled(model.operationBusy)
                     }
                     .padding(.vertical, 3)
                 case .move(let e):
                     HStack(alignment: .top, spacing: 10) {
-                        recordBadge(e.kind, e.kind == "应用" ? .blue : .orange)
+                        recordBadge(L(e.kind), e.kind == "应用" ? .blue : .orange)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 8) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile:
@@ -3830,29 +3858,29 @@ struct ContentView: View {
                                                    sourcePath: e.sourcePath,
                                                    targetPath: e.targetPath)))
                                     .resizable().frame(width: 22, height: 22)
-                                Text(e.name).font(.body.bold())
-                                badge(e.direction, .green)
+                                Text(L(e.name)).font(.body.bold())
+                                badge(L(e.direction), .green)
                                 Spacer(minLength: 12)
                                 if e.size > 0 { sizeText(e.size) }
                                 noticeStatusIcon(0)
                             }
                             if let detail = e.detail, detail != e.name {
-                                Text("数据文件夹：\(detail)")
+                                Text(L("数据文件夹：\(detail)"))
                                     .font(.caption).foregroundStyle(.secondary)
                                     .lineLimit(1).truncationMode(.middle)
                             }
-                            Text("本机位置：\(e.sourcePath)")
+                            Text(L("本机位置：\(e.sourcePath)"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle)
-                            Text("外置原位置：\(e.targetPath)")
+                            Text(L("外置原位置：\(e.targetPath)"))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(1).truncationMode(.middle)
                             HStack(spacing: 6) {
                                 Text(Date(timeIntervalSince1970: e.date),
                                      format: .dateTime.year().month().day().hour().minute())
                                 if !e.bundleID.isEmpty {
-                                    Text("·").foregroundStyle(.secondary)
-                                    Text(e.bundleID)
+                                    Text(L("·")).foregroundStyle(.secondary)
+                                    Text(L(e.bundleID))
                                 }
                             }
                             .font(.caption2).foregroundStyle(.secondary)
@@ -3861,7 +3889,7 @@ struct ContentView: View {
                         Button(role: .destructive) { moveRecordToDelete = e } label: {
                             Image(systemName: "trash")
                         }
-                        .help("只删这条迁回记录，不动文件")
+                        .help(L("只删这条迁回记录，不动文件"))
                         .disabled(model.operationBusy)
                     }
                     .padding(.vertical, 3)
@@ -3901,9 +3929,9 @@ struct ContentView: View {
         return .primary
     }
     var logFilterPicker: some View {
-        Picker("", selection: $logFilter) {
+        Picker(L(""), selection: $logFilter) {
             ForEach(["全部", "成功", "失败", "迁移", "数据迁移", "应用迁移"], id: \.self) {
-                Text($0).tag($0)
+                Text(L($0)).tag($0)
             }
         }
         .pickerStyle(.segmented)
@@ -3941,13 +3969,13 @@ struct ContentView: View {
         let lines = model.log.filter { $0.contains("一键清理") }.reversed()
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("清理记录").font(.title3.bold())
-                Text("共 \(lines.count) 条").foregroundStyle(.secondary)
+                Text(L("清理记录")).font(.title3.bold())
+                Text(L("共 \(lines.count) 条")).foregroundStyle(.secondary)
                 Spacer()
-                Button("关闭") { showCleanupRecords = false }
+                Button(L("关闭")) { showCleanupRecords = false }
             }
             LogTextView(lines: lines.isEmpty
-                ? ["暂无清理记录。扫描或清理后，这里显示结果。"]
+                ? [L("暂无清理记录。扫描或清理后，这里显示结果。")]
                 : Array(lines), autoScroll: false)
             .background(Color(nsColor: .textBackgroundColor),
                         in: RoundedRectangle(cornerRadius: 8))
@@ -3961,21 +3989,21 @@ struct ContentView: View {
     var logView: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("日志").font(.subheadline.bold()).foregroundStyle(.secondary)
-                Text("共 \(model.log.count) 条 · 保留 \(model.logRetentionDays) 天")
+                Text(L("日志")).font(.subheadline.bold()).foregroundStyle(.secondary)
+                Text(L("共 \(model.log.count) 条 · 保留 \(model.logRetentionDays) 天"))
                     .font(.caption).foregroundStyle(.secondary)
                 if !logActionMsg.isEmpty {
-                    Text(logActionMsg).font(.caption).foregroundStyle(.green)
+                    Text(L(logActionMsg)).font(.caption).foregroundStyle(.green)
                 }
                 Spacer()
                 Menu {
-                    Button("复制日志") { copyLog(model.log) }
+                    Button(L("复制日志")) { copyLog(model.log) }
                         .disabled(model.log.isEmpty)
-                    Button("导出日志") { exportLog(model.log) }
+                    Button(L("导出日志")) { exportLog(model.log) }
                         .disabled(model.log.isEmpty)
-                    Button("展开查看全部") { showLogSheet = true }
+                    Button(L("展开查看全部")) { showLogSheet = true }
                 } label: {
-                    Label("日志", systemImage: "ellipsis.circle")
+                    Label(L("日志"), systemImage: "ellipsis.circle")
                 }
                 .menuStyle(.borderlessButton).fixedSize()
             }
@@ -3993,14 +4021,14 @@ struct ContentView: View {
     var logSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("全部日志").font(.title3.bold())
-                Text("共 \(model.log.count) 条，筛选后 \(filteredLog.count) 条" + (filteredLog.count > 1000 ? "（显示最近 1000 条，复制/导出为全部）" : ""))
+                Text(L("全部日志")).font(.title3.bold())
+                Text(L("共 \(model.log.count) 条，筛选后 \(filteredLog.count) 条" + (filteredLog.count > 1000 ? "（显示最近 1000 条，复制/导出为全部）" : "")))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("关闭") { showLogSheet = false }
+                Button(L("关闭")) { showLogSheet = false }
             }
             HStack(spacing: 10) {
-                TextField("搜索日志…", text: $logSearch)
+                TextField(L("搜索日志…"), text: $logSearch)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
                 logFilterPicker
@@ -4012,14 +4040,14 @@ struct ContentView: View {
                         model.pruneLogNow()
                     }
                 if !logActionMsg.isEmpty {
-                    Text(logActionMsg).foregroundStyle(.green)
+                    Text(L(logActionMsg)).foregroundStyle(.green)
                 }
                 Spacer()
-                Button("复制日志") { copyLog(filteredLog) }
+                Button(L("复制日志")) { copyLog(filteredLog) }
                     .disabled(filteredLog.isEmpty)
-                Button("导出日志") { exportLog(filteredLog) }
+                Button(L("导出日志")) { exportLog(filteredLog) }
                     .disabled(filteredLog.isEmpty)
-                Button("清空全部日志", role: .destructive) {
+                Button(L("清空全部日志"), role: .destructive) {
                     confirmClearLogs = true
                 }
                 .disabled(model.log.isEmpty)
@@ -4040,11 +4068,11 @@ struct ContentView: View {
         }
         .padding(16)
         .frame(width: 760, height: 600)
-        .confirmationDialog("清空全部日志？", isPresented: $confirmClearLogs) {
-            Button("清空全部日志", role: .destructive) { model.clearAllLogs() }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(Text(verbatim: L("清空全部日志？")), isPresented: $confirmClearLogs) {
+            Button(L("清空全部日志"), role: .destructive) { model.clearAllLogs() }
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text("内存和日志文件一起清空，不可恢复。应用和数据文件不动。")
+            Text(L("内存和日志文件一起清空，不可恢复。应用和数据文件不动。"))
         }
     }
 

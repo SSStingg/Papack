@@ -86,57 +86,57 @@ struct DiskProfileEditor: View {
     func folderField(_ label: String, _ value: Binding<String>,
                      exists: Bool?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(L(label)).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 6) {
-                TextField("/Volumes/…", text: value)
+                TextField(L("/Volumes/…"), text: value)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.callout, design: .monospaced))
-                Button("选择…") { pick(value.wrappedValue) { value.wrappedValue = $0 } }
+                Button(L("选择…")) { pick(value.wrappedValue) { value.wrappedValue = $0 } }
                 // Cached probe result only -- no stat in body.
                 Image(systemName: exists == true ? "checkmark.circle.fill"
                       : exists == false ? "exclamationmark.triangle.fill"
                       : "ellipsis.circle")
                     .foregroundStyle(exists == true ? .green
                                      : exists == false ? .orange : .secondary)
-                    .help(exists == true ? "文件夹存在"
+                    .help(L(exists == true ? "文件夹存在"
                           : exists == false
                             ? "文件夹不存在（迁移时会自动创建；盘没挂载则无法确认同一块盘）"
-                            : "正在确认文件夹是否存在…")
+                            : "正在确认文件夹是否存在…"))
             }
         }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(editing == nil ? "添加外置盘" : "编辑外置盘「\(editing!.name)」")
+            Text(L(editing == nil ? "添加外置盘" : "编辑外置盘「\(editing!.name)」"))
                 .font(.title3.bold())
-            Text("一块盘一个配置：起个名字（如 Disk、NAS），选这块盘里的应用文件夹和数据文件夹。两个文件夹必须在同一块硬盘上。添加后设为当前盘，之后可在左侧点选切换。")
+            Text(L("一块盘一个配置：起个名字（如 Disk、NAS），选这块盘里的应用文件夹和数据文件夹。两个文件夹必须在同一块硬盘上。添加后设为当前盘，之后可在左侧点选切换。"))
                 .font(.callout).foregroundStyle(.secondary)
             if editing == nil {
-                Label("建议外接硬盘使用 APFS 格式（不是必须）：APFS 与内置盘一致，应用本体和数据放上去最稳；NAS/SMB 也可以加，但个别应用本体不能放网络盘，会被拦截提示，数据可以放。",
+                Label(L("建议外接硬盘使用 APFS 格式（不是必须）：APFS 与内置盘一致，应用本体和数据放上去最稳；NAS/SMB 也可以加，但个别应用本体不能放网络盘，会被拦截提示，数据可以放。"),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.bold()).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text("名称").font(.caption).foregroundStyle(.secondary)
-                TextField("如 Disk、NAS", text: $name)
+                Text(L("名称")).font(.caption).foregroundStyle(.secondary)
+                TextField(L("如 Disk、NAS"), text: $name)
                     .textFieldStyle(.roundedBorder)
             }
             folderField("应用文件夹", $appFolder, exists: appFolderExists)
             folderField("数据文件夹", $dataFolder, exists: dataFolderExists)
             if let msg = error ?? validationMsg {
-                Label(msg, systemImage: "exclamationmark.triangle.fill")
+                Label(L(msg), systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.orange)
             } else if !appFolder.isEmpty && !dataFolder.isEmpty
                         && validationCheckedKey == probeKey {
-                Label("两个文件夹在同一块盘上，可以保存。",
+                Label(L("两个文件夹在同一块盘上，可以保存。"),
                       systemImage: "checkmark.circle.fill")
                     .font(.callout).foregroundStyle(.green)
             }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button(editing == nil ? "添加并设为当前" : "保存") {
+                Button(L("取消")) { dismiss() }
+                Button(L(editing == nil ? "添加并设为当前" : "保存")) {
                     let result: String?
                     if let editing {
                         result = model.updateDiskProfile(DiskProfile(
@@ -190,9 +190,9 @@ struct DiskInfoView: View {
 
     func row(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(label).foregroundStyle(.secondary)
+            Text(L(label)).foregroundStyle(.secondary)
                 .frame(width: 110, alignment: .trailing)
-            Text(value).textSelection(.enabled)
+            Text(L(value)).textSelection(.enabled)
             Spacer()
         }
         .font(.callout)
@@ -203,15 +203,15 @@ struct DiskInfoView: View {
                 Image(systemName: "externaldrive.fill")
                     .font(.title2).foregroundStyle(.blue)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("外置盘「\(profile.name)」").font(.title3.bold())
-                    Text("应用 \(profile.appFolder) · 数据 \(profile.dataFolder)")
+                    Text(L("外置盘「\(profile.name)」")).font(.title3.bold())
+                    Text(L("应用 \(profile.appFolder) · 数据 \(profile.dataFolder)"))
                         .font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
             }
             if !loaded {
-                HStack { ProgressView().controlSize(.small); Text("正在读取硬盘信息…") }
+                HStack { ProgressView().controlSize(.small); Text(L("正在读取硬盘信息…")) }
                     .foregroundStyle(.secondary)
             } else if let info {
                 if info.total > 0 {
@@ -226,7 +226,7 @@ struct DiskInfoView: View {
                         }
                     }
                     .frame(height: 8)
-                    Text("总容量 \(FS.fmtSize(info.total)) · 已用 \(info.used.map(FS.fmtSize) ?? "未知")\(frac.map { "（\(Int($0 * 100))%）" } ?? "") · 剩余 \(info.available.map(FS.fmtSize) ?? "未知")")
+                    Text(L("总容量 \(FS.fmtSize(info.total)) · 已用 \(info.used.map(FS.fmtSize) ?? "未知")\(frac.map { "（\(Int($0 * 100))%）" } ?? "") · 剩余 \(info.available.map(FS.fmtSize) ?? "未知")"))
                         .font(.callout).monospacedDigit()
                 }
                 ScrollView {
@@ -249,29 +249,29 @@ struct DiskInfoView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                Label("读不到这块盘的信息（盘没挂载？接上盘再看）。",
+                Label(L("读不到这块盘的信息（盘没挂载？接上盘再看）。"),
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
             HStack {
-                Button("删除这个盘", role: .destructive) { confirmDelete = true }
+                Button(L("删除这个盘"), role: .destructive) { confirmDelete = true }
                     .disabled(!canDelete)
-                    .help(canDelete ? "只删配置，盘上文件不动" : "至少保留一个外置盘配置")
+                    .help(L(canDelete ? "只删配置，盘上文件不动" : "至少保留一个外置盘配置"))
                 if !canDelete {
-                    Text("至少保留一个").font(.caption).foregroundStyle(.secondary)
+                    Text(L("至少保留一个")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("关闭") { dismiss() }
+                Button(L("关闭")) { dismiss() }
                     .buttonStyle(.borderedProminent)
             }
         }
         .padding(20)
         .frame(width: 540, height: 460)
-        .alert("删除外置盘配置「\(profile.name)」？", isPresented: $confirmDelete) {
-            Button("取消", role: .cancel) {}
-            Button("删除配置", role: .destructive) { onDelete(); dismiss() }
+        .alert(Text(verbatim: L("删除外置盘配置「\(profile.name)」？")), isPresented: $confirmDelete) {
+            Button(L("取消"), role: .cancel) {}
+            Button(L("删除配置"), role: .destructive) { onDelete(); dismiss() }
         } message: {
-            Text("只删配置，盘上的应用和数据文件不动。已迁移到这块盘的应用/数据仍按迁移记录和记号文件识别，更新时仍回这块盘。若这是当前盘，会自动切换到另一个盘。")
+            Text(L("只删配置，盘上的应用和数据文件不动。已迁移到这块盘的应用/数据仍按迁移记录和记号文件识别，更新时仍回这块盘。若这是当前盘，会自动切换到另一个盘。"))
         }
         .task {
             let path = profile.appFolder

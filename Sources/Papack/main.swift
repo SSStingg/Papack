@@ -6,6 +6,8 @@ import CryptoKit
 
 @main
 struct PapackApp: App {
+    @AppStorage("papackLanguage") var papackLanguage = "auto"
+    @StateObject private var model = Model()
     init() {
         // One-time: drop the old saved window frame (1111x706 era) so the
         // new 946x644 default actually takes effect on next launch.
@@ -18,6 +20,28 @@ struct PapackApp: App {
             defaults.set(true, forKey: "windowSizeReset946x644v2")
         }
         let args = CommandLine.arguments
+        #if DEBUG
+        if let shotPath = ProcessInfo.processInfo.environment["PAPACK_SHOT"] {
+            // Offscreen render for localization QA screenshots.
+            Task { @MainActor in
+                let view = ContentView(model: Model())
+                    .frame(width: 1180, height: 800)
+                    .environment(\.layoutDirection, PapackLang.effective.isRTL ? .rightToLeft : .leftToRight)
+                // Let the initial scan populate lists before rendering.
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 1
+                if let img = renderer.nsImage,
+                   let tiff = img.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: shotPath))
+                }
+                exit(0)
+            }
+            while true { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1)) }
+        }
+        #endif
         if args.count >= 2, args[1] == "--data-list" {
             var done = false
             Task { @MainActor in
@@ -339,7 +363,11 @@ struct PapackApp: App {
     var body: some Scene {
         // Single window: a second window would get a second Model and
         // the two could run operations concurrently.
-        Window("Papack", id: "main") { ContentView() }
+        Window("Papack", id: "main") {
+            ContentView(model: model)
+                .id(papackLanguage)
+                .environment(\.layoutDirection, PapackLang.effective.isRTL ? .rightToLeft : .leftToRight)
+        }
             .windowResizability(.contentMinSize)
             .defaultSize(width: 946, height: 644)
     }

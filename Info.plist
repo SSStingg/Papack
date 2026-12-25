@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.0.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -24,5 +24,7 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>CFBundleLocalizations</key>
+	<array><string>en</string><string>zh-CN</string><string>zh-TW</string><string>ja</string><string>ko</string><string>fr</string><string>es</string><string>hi</string><string>ar</string><string>de</string><string>it</string><string>pt</string><string>nl</string><string>ru</string></array>
 </dict>
 </plist>

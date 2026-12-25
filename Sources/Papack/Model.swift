@@ -124,7 +124,7 @@ final class Model: ObservableObject {
     @Published var diskConnected: [String: Bool] = [:]
     // Online self-update (GitHub Release, like SWizardNeo). Repo is a
     // placeholder for now; a missing repo/release fails silently.
-    static let appVersion = "1.0.0"
+    static let appVersion = "1.0.1"
     static let githubRepo = "SSStingg/Papack"
     @Published var latestVersion: String? = nil
     @Published var updateAssetURL: String? = nil
