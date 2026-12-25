@@ -48,6 +48,7 @@ Papack — нативное приложение macOS (SwiftUI) для пере
 
 ## История изменений
 
+- **v1.0.3** — Follow-up audit fixes: unreadable container subfolders are never treated as empty shells, empty-journal rollback no longer relinks local data away, system paths under /private are protected, and Dock repair backup works on first use.
 - **v1.0.2** — Усиление безопасности после полного аудита кода: установщики и незавершённые загрузки по умолчанию не отмечены, пустые контейнеры требуют ручного подтверждения, основные домашние папки защищены от удаления, настройки групповых контейнеров остаются на внутреннем диске, предполагаемые пары — только вручную, плюс ещё 19 исправлений. Проверено реальными миграциями приложений туда и обратно.
 - **v1.0.1** — Интерфейс на 14 языках.
 - **v1.0.0** — Первый выпуск.

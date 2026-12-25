@@ -301,6 +301,12 @@ enum FS {
             for e in (try? fm.contentsOfDirectory(atPath: sdir)) ?? [] {
                 if e == ".com.apple.containermanagerd.metadata.plist"
                     || e == ".DS_Store" { continue }
+                // Residue of an interrupted containerLinkChildren run:
+                // the moved-out local child parked next to its link.
+                // It is real data in a parking spot, not a live local
+                // child — counting it made every scan report the
+                // container as "still has local data" forever.
+                if e.contains(".papack-linking-") { continue }
                 if rel.isEmpty && e == "Preferences" { continue }
                 if !isSymlink(sdir + "/" + e) { return true }
             }
@@ -409,15 +415,26 @@ enum FS {
         return FileManager.default.createFile(
             atPath: file, contents: data + Data("\n".utf8))
     }
+    /// Append one entry to the persisted journal. Returns false on
+    /// any failure instead of swallowing it: the in-memory journal
+    /// still covers rollback in this process, but a killed process
+    /// would lose the record, so the caller must surface it.
+    @discardableResult
     private static func appendContainerRestoreJournalEntry(
-        file: String, entry: ContainerRestoreEntry) {
-        guard let data = try? JSONEncoder().encode(entry) else { return }
+        file: String, entry: ContainerRestoreEntry) -> Bool {
+        guard let data = try? JSONEncoder().encode(entry) else { return false }
         containerRestoreLock.lock()
         defer { containerRestoreLock.unlock() }
-        guard let fh = FileHandle(forWritingAtPath: file) else { return }
-        _ = try? fh.seekToEnd()
-        try? fh.write(contentsOf: data + Data("\n".utf8))
-        try? fh.close()
+        guard let fh = FileHandle(forWritingAtPath: file) else { return false }
+        do {
+            _ = try fh.seekToEnd()
+            try fh.write(contentsOf: data + Data("\n".utf8))
+            try fh.close()
+            return true
+        } catch {
+            try? fh.close()
+            return false
+        }
     }
     private static func readContainerRestoreJournalHeader(
         file: String) -> ContainerRestoreJournalHeader? {
@@ -536,11 +553,17 @@ enum FS {
         containerRestoreLock.unlock()
         guard let journal, !journal.isEmpty else {
             // No journal (or an empty one from a restore killed
-            // before it touched anything): re-linking the children
-            // is the undo. Clear first so a stale persisted
-            // journal cannot resurrect later.
+            // before it recorded anything). The restore may still
+            // have merged or the local tree may be pristine — we
+            // cannot know. Re-running containerLinkChildren here
+            // would move local-only children OUT and delete their
+            // backups: the migration direction, i.e. the opposite
+            // of undo, and unrecoverable for data that exists only
+            // locally. Do nothing instead: the local tree stays
+            // exactly as it was found, and health checks / the next
+            // repair pass reconcile links from records and markers.
             clearContainerRestoreJournal(src)
-            return containerLinkChildren(kind: kind, src: src, dest: dest)
+            return true
         }
         var failed: [String] = []
         for e in journal.reversed() {
@@ -600,7 +623,12 @@ enum FS {
         var journal: [ContainerRestoreEntry] = []
         func record(_ entry: ContainerRestoreEntry) {
             journal.append(entry)
-            appendContainerRestoreJournalEntry(file: journalFile, entry: entry)
+            if !appendContainerRestoreJournalEntry(
+                file: journalFile, entry: entry),
+               lastContainerRestoreError.isEmpty {
+                lastContainerRestoreError =
+                    "回滚记录落盘失败（内存记录仍在，进程被杀后可能无法回滚）"
+            }
         }
         func fail(_ path: String, _ why: String) -> Bool {
             lastContainerRestoreError = "\((path as NSString).lastPathComponent) \(why)"
@@ -1919,6 +1947,23 @@ enum FS {
         let comps = p.split(separator: "/")
         if comps.count == 2 && comps[0] == "Volumes" { return true }
         if p.hasPrefix("/System/") { return true }
+        // macOS spellings that exact-match above cannot see: /etc,
+        // /var and /tmp are symlinks into /private, and
+        // standardizingPath does not resolve mid-path links, so a
+        // forged marker written as /private/etc (or /usr, /bin, ...)
+        // would slip past the exact-match set and reach the rm -rf
+        // fallback. Ban the whole system directory families. User
+        // temp areas (/private/tmp, /private/var/folders) stay
+        // allowed: cleanup legitimately trashes files there.
+        if p == "/usr" || p == "/bin" || p == "/sbin" || p == "/opt"
+            || p == "/etc" || p == "/dev" || p == "/cores" { return true }
+        let bannedPrefixes = ["/usr/", "/bin/", "/sbin/", "/opt/",
+                              "/etc/", "/dev/",
+                              "/private/etc", "/private/usr",
+                              "/private/bin", "/private/sbin",
+                              "/private/opt", "/private/var/db",
+                              "/private/var/root"]
+        if bannedPrefixes.contains(where: { p.hasPrefix($0) }) { return true }
         return false
     }
     /// Streaming SHA-256 of a regular file, nil when unreadable.

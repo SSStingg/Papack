@@ -142,8 +142,19 @@ enum CleanupScanner {
             // Anything that is not a plain directory (regular file,
             // fifo, socket, vanished-but-listed entry) is real
             // content: not an empty shell.
-            if !fm.fileExists(atPath: full, isDirectory: &d)
-                || !d.boolValue { return false }
+            guard fm.fileExists(atPath: full, isDirectory: &d) else {
+                return false
+            }
+            if !d.boolValue { return false }
+            // A directory we cannot READ must be treated as real
+            // content, never as empty shell: the enumerator yields
+            // the entry itself but does not descend, so its inner
+            // files are invisible here. Judging it "empty" sent
+            // unreadable containers full of real data to rm -rf.
+            if (try? fm.contentsOfDirectory(atPath: full)) == nil {
+                return false
+            }
+            // A readable directory is shell structure; keep walking.
         }
         return true
     }

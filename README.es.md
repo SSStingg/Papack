@@ -48,6 +48,7 @@ Consigue el DMG desde [Releases](https://github.com/SSStingg/Papack/releases/lat
 
 ## Historial
 
+- **v1.0.3** — Follow-up audit fixes: unreadable container subfolders are never treated as empty shells, empty-journal rollback no longer relinks local data away, system paths under /private are protected, and Dock repair backup works on first use.
 - **v1.0.2** — Refuerzo de seguridad tras una auditoría completa: instaladores y descargas sin terminar desmarcados por defecto, contenedores vacíos con confirmación manual, carpetas principales protegidas, ajustes de contenedores de grupo en el disco interno, emparejamientos supuestos opcionales y 19 correcciones más. Verificado con migraciones reales de ida y vuelta.
 - **v1.0.1** — Interfaz en 14 idiomas.
 - **v1.0.0** — Primera versión.

@@ -48,6 +48,7 @@ Get the DMG from [Releases](https://github.com/SSStingg/Papack/releases/latest) 
 
 ## Changelog
 
+- **v1.0.3** — Follow-up audit fixes: unreadable container subfolders are never treated as empty shells, empty-journal rollback no longer relinks local data away, system paths under /private are protected, and Dock repair backup works on first use.
 - **v1.0.2** — Safety hardening from a full code audit: installers and unfinished downloads are no longer ticked by default, empty containers need manual confirmation, core home folders are protected from deletion, group-container settings stay on the internal disk, guessed data pairings are opt-in, plus 19 more fixes. Verified with real app migration round-trips.
 - **v1.0.1** — 14-language UI.
 - **v1.0.0** — First release.

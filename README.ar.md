@@ -48,6 +48,7 @@ Papack هو تطبيق macOS أصلي (SwiftUI) لنقل بيانات التطب
 
 ## سجل التغييرات
 
+- **v1.0.3** — Follow-up audit fixes: unreadable container subfolders are never treated as empty shells, empty-journal rollback no longer relinks local data away, system paths under /private are protected, and Dock repair backup works on first use.
 - **v1.0.2** — تعزيز الأمان بعد تدقيق شامل: المثبتات والتنزيلات غير المكتملة غير محددة افتراضيًا، الحاويات الفارغة تتطلب تأكيدًا يدويًا، مجلدات المنزل الرئيسية محمية من الحذف، إعدادات حاويات المجموعة تبقى على القرص الداخلي، الاقتران التخميني اختياري، إضافة إلى 19 إصلاحًا. تم التحقق بنقل تطبيقات حقيقية ذهابًا وإيابًا.
 - **v1.0.1** — واجهة بـ14 لغة.
 - **v1.0.0** — الإصدار الأول.

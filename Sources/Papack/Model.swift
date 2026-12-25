@@ -130,7 +130,7 @@ final class Model: ObservableObject {
     @Published var diskConnected: [String: Bool] = [:]
     // Online self-update (GitHub Release, like SWizardNeo). Repo is a
     // placeholder for now; a missing repo/release fails silently.
-    static let appVersion = "1.0.2"
+    static let appVersion = "1.0.3"
     static let githubRepo = "SSStingg/Papack"
     @Published var latestVersion: String? = nil
     @Published var updateAssetURL: String? = nil
@@ -629,12 +629,27 @@ final class Model: ObservableObject {
                 fromPropertyList: ["persistent-apps": oldTiles],
                 format: .binary, options: 0),
               (try? backupData.write(to: URL(fileURLWithPath: backupTmp),
-                                     options: .atomic)) != nil,
-              (try? fm.replaceItemAt(URL(fileURLWithPath: backup),
-                                     withItemAt: URL(fileURLWithPath: backupTmp))) != nil
+                                     options: .atomic)) != nil
         else {
             try? fm.removeItem(atPath: backupTmp)
             return false
+        }
+        // replaceItemAt requires the destination to already exist, so
+        // the very first backup (no .papack-bak yet) would always
+        // fail and permanently disable every Dock fix on a fresh
+        // install. Promote the tmp file by rename instead.
+        if fm.fileExists(atPath: backup) {
+            if (try? fm.replaceItemAt(URL(fileURLWithPath: backup),
+                                      withItemAt: URL(fileURLWithPath: backupTmp))) == nil {
+                try? fm.removeItem(atPath: backupTmp)
+                return false
+            }
+        } else {
+            try? fm.removeItem(atPath: backup)
+            if (try? fm.moveItem(atPath: backupTmp, toPath: backup)) == nil {
+                try? fm.removeItem(atPath: backupTmp)
+                return false
+            }
         }
         CFPreferencesSetAppValue("persistent-apps" as CFString,
                                  newTiles as NSArray,

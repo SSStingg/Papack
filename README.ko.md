@@ -48,6 +48,7 @@ macOS 14 이상이 필요합니다. 전체 검사를 하려면 전체 디스크 
 
 ## 변경 기록
 
+- **v1.0.3** — Follow-up audit fixes: unreadable container subfolders are never treated as empty shells, empty-journal rollback no longer relinks local data away, system paths under /private are protected, and Dock repair backup works on first use.
 - **v1.0.2** — 전체 코드 감사 기반 안전 강화: 설치 파일과 미완료 다운로드는 기본 선택 해제, 빈 컨테이너는 수동 확인, 주요 홈 폴더 삭제 보호, 그룹 컨테이너 설정은 내장 디스크에 유지, 추측 페어링은 선택 사항, 그 외 19개 수정. 실제 앱 마이그레이션 왕복으로 검증.
 - **v1.0.1** — 14개 언어 UI.
 - **v1.0.0** — 첫 릴리스.
